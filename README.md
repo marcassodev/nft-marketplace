@@ -146,3 +146,14 @@ location.assign('/')
 ```
 
 O reset remove os dados Kurio persistidos na origem, inclusive contas criadas, alterações nos perfis, carteiras, carrinhos, favoritos, pedidos e ajustes de catálogo. As contas fictícias padrão voltam ao estado inicial. O recarregamento limpa a sessão e o cache em memória da interface.
+
+## Demonstração pública
+
+- Aplicação: https://nft-marketplace-six-ruddy-29.vercel.app
+- Repositório: https://github.com/marcassodev/nft-marketplace
+
+A Vercel executa `npm run build:demo` e publica `dist/`. O modo `demo` ativa o MSW por meio de `.env.demo`. O rewrite de SPA permite abrir e recarregar rotas diretamente. O build de demonstração é estático, com REST e Socket.IO simulados no navegador. Os dados de teste persistem no armazenamento da origem.
+
+Para validar localmente um build equivalente, rode `npm ci`, `npm run build:demo` e `npm run preview`. O arquivo `.npmrc` mantém a instalação reproduzível com o binding Socket.IO, cujo peer declarado é MSW 2. Os testes E2E exercitam o binding com o MSW 3 fixado no lockfile.
+
+Use `npm run test:visual` para regressão visual. Após `npm ci --prefix audit`, rode `npm run audit:lighthouse -- mobile` e `npm run audit:lighthouse -- desktop`. Veja [audit/README.md](audit/README.md) para detalhes dos relatórios.
