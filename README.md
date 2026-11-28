@@ -11,7 +11,23 @@ npm run dev
 
 Os mocks ficam ativos por padrão no desenvolvimento. Configure `VITE_ENABLE_MOCKS=false` para desativá-los, ou `VITE_ENABLE_MOCKS=true` antes do build para gerar uma versão de demonstração com o worker. O host da demonstração precisa servir o arquivo `/mockServiceWorker.js` e direcionar acesso direto a rotas da aplicação para `index.html`.
 
-Compras, favoritos e páginas da conta exigem cadastro no protótipo. Use dados fictícios. A autenticação e o checkout são simulados, e o backend de produção deve autorizar cada operação protegida. A integração de sessão está descrita em `COORDENACAO.md`.
+Compras, favoritos e páginas da conta exigem autenticação no protótipo. Use dados fictícios. Cadastro, sessão e checkout funcionam pelos handlers MSW.
+
+## API de sessão
+
+As contas fictícias `lia@example.test` e `rui@example.test` usam a senha `Kurio-demo-2026`. Também é possível criar uma conta pelo formulário.
+
+| Método e rota | Contrato |
+| --- | --- |
+| `GET /api/session` | Retorna `{ user }`, com `user: null` para visitante. Retorna 401 quando o token é inválido ou expirou. |
+| `POST /api/session/register` | Recebe `{ name, email, password }` e retorna 201 com `{ user, token }`. Retorna 400 para dados inválidos e 409 para e-mail já cadastrado. |
+| `POST /api/session/login` | Recebe `{ email, password }` e retorna 200 com `{ user, token }` ou 401 para credenciais inválidas. |
+| `POST /api/session/logout` | Revoga o token atual e retorna 204. |
+| `POST /api/session/expire` | Força a expiração do token no ambiente MSW e retorna 204. |
+
+Envie `Authorization: Bearer <token>` nas chamadas autenticadas. O token desta demonstração dura uma hora e é guardado por aba em `sessionStorage` para sobreviver a recarregamentos. As contas locais armazenam apenas verificadores de senha PBKDF2 com salt. TanStack Query revalida a sessão ativa e remove cotações privadas e pedidos da conta anterior ao sair ou perder a sessão. A tela protegida mantém o destino original em `next`. Após login na mesma conta, o checkout retoma a tentativa pendente com a chave já registrada.
+
+Para reproduzir a expiração, inicie uma compra em `/checkout?orderScenario=lost-response` e chame `POST /api/session/expire` com o token da aba enquanto o pedido estiver pendente. Entre novamente na mesma conta para recuperar o pedido. O serviço de sessão, os tokens e a persistência em armazenamento do navegador pertencem apenas à demonstração.
 
 ## Verificações
 
@@ -38,21 +54,57 @@ As artes em `public/kurio` foram geradas para o protótipo.
 
 ## API de cotação
 
-`POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. O checkout consulta uma nova cotação antes de confirmar.
+`POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. A API de pedidos recalcula a cotação antes de aceitar a compra.
 
-## Sessão simulada
+## APIs de carrinho e favoritos
 
-| Método e rota | Entrada | Resultado |
-| --- | --- | --- |
-| GET /api/session | Sessão da aba | Usuário autenticado ou `{ user: null }` |
-| POST /api/session/register | Nome, e-mail e senha fictícia | Usuário e sessão iniciada, 400 em validação ou 409 em conflito |
-| POST /api/session/login | E-mail e senha fictícia | Usuário e sessão iniciada, 401 em credenciais incorretas |
-| POST /api/session/logout | Sessão da aba | 204 e sessão encerrada |
+| Método e rota | Contrato |
+| --- | --- |
+| `GET /api/cart` | Retorna `{ items, version }` para o visitante ou a conta autenticada. |
+| `POST /api/cart/merge` | Mescla o carrinho do visitante na conta autenticada e retorna o carrinho resultante. Uma nova chamada após a mescla preserva as quantidades. |
+| `POST /api/cart/items` | Soma a quantidade enviada em `{ nftId, editionId, quantity }`. |
+| `PATCH /api/cart/items/:nftId/:editionId` | Atualiza a linha existente com `{ quantity }`. |
+| `DELETE /api/cart/items/:nftId/:editionId` | Remove a linha, inclusive quando ela já está ausente. |
+| `POST /api/cart/purchases` | Recebe `{ orderId }` e baixa uma única vez as quantidades do pedido confirmado da conta autenticada. |
+| `GET /api/favorites` | Retorna `{ ids }` da conta autenticada. |
+| `PUT /api/favorites/:id`, `DELETE /api/favorites/:id` | Inclui ou remove o NFT e devolve a lista atualizada. |
 
-Cadastre uma conta de demonstração pela tela de cadastro. O MSW guarda o verificador PBKDF2 com salt em armazenamento local. A sessão dura uma hora, sobrevive ao refresh na mesma aba e é consultada ao entrar em rotas privadas e a cada 30 segundos com a aplicação em foco. Após expiração, o link de retorno preserva os parâmetros do checkout.
+O carrinho retorna 400 para quantidade inválida, 404 para linha inexistente em uma atualização e 409 para conflito de estoque. Chamadas protegidas exigem o token. No ambiente com mocks, use `POST /api/mock/cart/fail-merge` para bloquear a próxima mescla até limpar o cenário com `DELETE` na mesma rota. Use `POST /api/mock/favorites/fail-next` para causar uma falha 503 na próxima alteração de favorito e observar o rollback.
 
-## Pedidos simulados
+## API de pedidos
 
-`POST /api/orders` exige sessão e o cabeçalho `Idempotency-Key`. Envie `{ quote, wallet }` com a cotação exibida no checkout. O handler recalcula a cotação com o catálogo atual e devolve 409 se ela mudou. Repetir a chave com o mesmo corpo recupera o pedido original. Reutilizar a chave com outro corpo gera 409. `GET /api/orders/:id` exige sessão e retorna o snapshot apenas para a conta proprietária.
+| Rota | Contrato |
+| --- | --- |
+| `POST /api/orders` | Recebe `{ reviewedQuote, provider, collector, walletConnectionId }` e o cabeçalho `Idempotency-Key`. Responde com o pedido (201 na criação, 200 no reenvio). A mesma chave com conteúdo diferente, uma cotação alterada, falta de estoque ou carteira desconectada retornam 409. Dados do colecionador inválidos retornam 400. |
+| `GET /api/orders/:key` | Consulta a tentativa na conta ativa. Retorna o estado `pending`, `confirmed` ou `declined` e o snapshot. Uma chave ausente ou de outra conta retorna 404. |
 
-Para reproduzir perda de resposta após criar o pedido, execute `sessionStorage.setItem('kurio.scenario', 'order-response-lost')` no console da aba antes de confirmar. Após o erro, recarregue e confirme novamente. O checkout recupera a tentativa anterior. Remova a configuração com `sessionStorage.removeItem('kurio.scenario')`.
+As duas rotas retornam 401 quando não há sessão de demonstração. Pedidos pendentes reservam estoque. A recusa libera a reserva e a confirmação mantém as unidades baixadas. O navegador guarda a referência da tentativa para retomar a consulta após recarregar a página. O carrinho aplica a baixa das quantidades compradas uma vez por pedido.
+
+Com itens no carrinho e uma conta autenticada, abra `/checkout?orderScenario=declined` para simular uma recusa ou `/checkout?orderScenario=lost-response` para simular um timeout após a criação. No segundo cenário, recarregue a página enquanto o pagamento está pendente para recuperar o mesmo pedido. Ao testar um cupom, preserve o parâmetro `coupon` na URL. O acompanhamento recebe sinais pelo Socket.IO e consulta o estado do pedido na API.
+
+### Conexão simulada de carteira
+
+No checkout, revise os dados do colecionador e selecione a rede (Ethereum ou Polygon), o provedor e um endereço fictício com `0x` seguido de 40 dígitos hexadecimais. Você pode selecionar uma carteira salva para preencher esses dados. Use **Conectar carteira** antes de confirmar. Em `/checkout?walletScenario=declined`, a primeira conexão da sessão é recusada e a próxima pode ser concluída. **Desconectar carteira** revoga a conexão e bloqueia novos pedidos até conectar novamente.
+
+- `POST /api/checkout/wallet` recebe `{ provider, network, address }` e retorna 201 com os dados da conexão e seu `id`. Retorna 400 para seleção inválida, 401 para sessão inválida e 409 para recusa simulada.
+- `DELETE /api/checkout/wallet/:id` revoga a conexão da sessão e retorna 204. Reenviar a solicitação de um pedido já criado recupera esse pedido pela chave de idempotência, inclusive após reconectar a sessão.
+
+## Cenários de tempo real
+
+Com os mocks ativos, use os comandos abaixo no console do navegador ou execute `npx playwright test tests/realtime.spec.ts tests/orders.spec.ts`.
+
+```js
+// Com Emerald Ape #042 no carrinho ou no checkout, muda preço e estoque.
+await fetch('/api/mock/realtime/nfts/orbit-1/standard', {
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ price: '2.25', available: 4, replay: true }),
+})
+
+// Com um pedido pendente, interrompe o Socket.IO da aba.
+await fetch('/api/mock/realtime/pause', { method: 'POST' })
+// Após o prazo de processamento do pedido, libera a reconexão.
+await fetch('/api/mock/realtime/resume', { method: 'POST' })
+```
+
+Use `available: 0` para simular uma edição esgotada. `replay: true` entrega um evento duplicado e outro antigo após o atual. Um novo contexto de navegador restaura as fixtures do cenário. O transporte e a reconciliação estão documentados em [ARCHITECTURE.md](ARCHITECTURE.md).

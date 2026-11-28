@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import axios from 'axios'
 import Decimal from 'decimal.js'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { createRootRoute, createRoute, createRouter, Link, Navigate, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { collections, parseCatalogSearch } from './catalog/contracts'
 import type { CatalogSearch, Nft } from './catalog/contracts'
 import { catalogQuery, nftQuery } from './catalog/queries'
@@ -10,14 +10,18 @@ import { CartPage } from './cart/CartPage'
 import { CartProvider } from './cart/CartProvider'
 import { useCart } from './cart/context'
 import { CatalogControls, Hero, NftCard } from './kurio/Catalog'
-import { Artwork, Icon, Modal, Stepper } from './kurio/art'
+import { Artwork, Icon, Stepper } from './kurio/art'
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './components/ui/dialog'
+import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { eth } from './kurio/format'
 import { Account, Auth } from './kurio/Account'
 import { Checkout, Confirmation } from './kurio/Checkout'
 import { PreviewProvider, usePreview } from './kurio/preview'
-import { sessionQuery } from './session/api'
 import { authSearch, requiresAccount } from './kurio/access'
+import { sessionQuery, sessionTokens } from './kurio/session'
 import { useFavorite } from './kurio/useFavorite'
+import type { OrderScenario } from './kurio/order-contract'
+import { RealtimeProvider } from './realtime/client'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 0 } } })
 const rootRoute = createRootRoute({
@@ -28,18 +32,35 @@ const catalogRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', v
 const detailRoute = createRoute({ getParentRoute: () => rootRoute, path: '/nfts/$id', component: Detail })
 const cartRoute = createRoute({ getParentRoute: () => rootRoute, path: '/cart', component: CartPage })
 async function requireAccount({ location }: { location: { href: string } }) {
-  if (!(await queryClient.fetchQuery(sessionQuery)).user) throw redirect({ to: '/login', search: { next: location.href }, replace: true })
+  if (!sessionTokens.get() || !await queryClient.fetchQuery(sessionQuery)) {
+    throw redirect({ to: '/login', search: { next: location.href }, replace: true })
+  }
 }
+function PrivateRouteError() {
+  const currentRouter = useRouter()
+  return <div role="alert">
+    <p>Não foi possível abrir a página protegida.</p>
+    <button type="button" onClick={() => void currentRouter.invalidate()}>Tentar novamente</button>
+  </div>
+}
+const privateRouteOptions = { beforeLoad: requireAccount, errorComponent: PrivateRouteError }
 const checkoutRoute = createRoute({
-  getParentRoute: () => rootRoute, path: '/checkout', beforeLoad: requireAccount,
-  validateSearch: (raw: Record<string, unknown>) => ({ coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined }),
-  component: () => <Checkout coupon={checkoutRoute.useSearch().coupon} />,
+  getParentRoute: () => rootRoute, path: '/checkout', ...privateRouteOptions,
+  validateSearch: (raw: Record<string, unknown>): { coupon?: string; orderScenario?: OrderScenario; walletScenario?: 'declined' } => ({
+    coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined,
+    orderScenario: raw.orderScenario === 'lost-response' || raw.orderScenario === 'declined' ? raw.orderScenario : undefined,
+    walletScenario: raw.walletScenario === 'declined' ? 'declined' : undefined,
+  }),
+  component: () => {
+    const { coupon, orderScenario, walletScenario } = checkoutRoute.useSearch()
+    return <Checkout coupon={coupon} scenario={orderScenario} walletScenario={walletScenario} />
+  },
 })
-const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', beforeLoad: requireAccount, component: Confirmation })
+const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', ...privateRouteOptions, component: Confirmation })
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', validateSearch: authSearch, component: () => <Auth key="login" register={false} next={loginRoute.useSearch().next} /> })
 const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: '/register', validateSearch: authSearch, component: () => <Auth key="register" register next={registerRoute.useSearch().next} /> })
 const accountRoute = <T extends '/perfil' | '/carteiras' | '/atividade' | '/favoritos' | '/ofertas' | '/arquivos' | '/suporte'>(path: T) =>
-  createRoute({ getParentRoute: () => rootRoute, path, beforeLoad: requireAccount, component: () => <Account view={path} /> })
+  createRoute({ getParentRoute: () => rootRoute, path, ...privateRouteOptions, component: () => <Account view={path} /> })
 const router = createRouter({
   routeTree: rootRoute.addChildren([catalogRoute, detailRoute, cartRoute, checkoutRoute, confirmationRoute, loginRoute, registerRoute,
     accountRoute('/perfil'), accountRoute('/carteiras'), accountRoute('/atividade'), accountRoute('/favoritos'),
@@ -54,16 +75,25 @@ declare module '@tanstack/react-router' {
 function Shell() {
   const route = useRouterState({ select: (state) => state.matches[1]?.routeId })
   const location = useRouterState({ select: (state) => state.location })
-  const { user } = usePreview()
+  const { user, sessionError, retrySession } = usePreview()
+  const navigate = useNavigate()
+  const privateRoute = requiresAccount(location.pathname)
+  useEffect(() => {
+    if (privateRoute && !user && !sessionError) {
+      void navigate({ to: '/login', search: { next: location.href }, replace: true })
+    }
+  }, [location.href, navigate, privateRoute, sessionError, user])
   if (route === '/login' || route === '/register') return <Outlet />
-  if (!user && requiresAccount(location.pathname)) {
-    return <Navigate to="/login" search={{ next: location.href }} replace />
-  }
+  if (privateRoute && !user && sessionError) return <div role="alert">
+    <p>Não foi possível verificar sua sessão.</p>
+    <button type="button" onClick={retrySession}>Tentar novamente</button>
+  </div>
+  if (privateRoute && !user) return <p role="status">Verificando sessão…</p>
   return <ShellContent />
 }
 
 function ShellContent() {
-  const { user } = usePreview()
+  const { user, favoriteFeedback } = usePreview()
   const { items, ready } = useCart()
   const navigate = useNavigate()
   const location = useRouterState({ select: (state) => state.location })
@@ -93,6 +123,7 @@ function ShellContent() {
       </nav>
     </header>
     <main id="content" className="shell site-content" data-view={catalog ? 'catalog' : path.split('/')[1]} tabIndex={-1}>
+      {favoriteFeedback && <p role="alert">{favoriteFeedback}</p>}
       <Outlet />
     </main>
     {(catalog || path === '/favoritos' || path === '/perfil' || path === '/carteiras') && <nav className="mobile-nav" aria-label="Menu mobile">
@@ -137,9 +168,11 @@ function CatalogContent({ search, update }: {
               <button key={sort} className={'plain ' + (tab === sort ? 'active' : '')} aria-pressed={tab === sort} onClick={() => update({ sort })}>{label}</button>)}
           </div>
           <label className="sort">Ordenar por:
-            <select aria-label="Ordenar por" value={tab === 'recent' ? search.sort : 'recent'} onChange={(event) => update({ sort: parseCatalogSearch({ sort: event.target.value }).sort })}>
-              <option value="recent">Listados recentemente</option><option value="price-asc">Menor preço</option><option value="price-desc">Maior preço</option>
-            </select>
+            <NativeSelect aria-label="Ordenar por" value={tab === 'recent' ? search.sort : 'recent'} onChange={(event) => update({ sort: parseCatalogSearch({ sort: event.target.value }).sort })}>
+              <NativeSelectOption value="recent">Listados recentemente</NativeSelectOption>
+              <NativeSelectOption value="price-asc">Menor preço</NativeSelectOption>
+              <NativeSelectOption value="price-desc">Maior preço</NativeSelectOption>
+            </NativeSelect>
           </label>
         </div>
         <label className="search desktop-search"><Icon name="search" /><input type="search" aria-label="Buscar NFTs" placeholder="Buscar NFTs" maxLength={100} value={search.q} onChange={(event) => update({ q: event.target.value }, true)} /></label>
@@ -179,12 +212,11 @@ function Detail() {
 function DetailContent({ nft }: { nft: Nft }) {
   const { add, ready } = useCart()
   const { user } = usePreview()
-  const { favorite, toggleFavorite } = useFavorite(nft.id)
+  const { favorite, favoriteBusy, toggleFavorite } = useFavorite(nft.id)
   const navigate = useNavigate()
   const [editionId, setEditionId] = useState(nft.editions[0]?.id)
   const [quantity, setQuantity] = useState(1)
   const [photo, setPhoto] = useState(0)
-  const [zoom, setZoom] = useState(false)
   const [reviews, setReviews] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>()
@@ -208,11 +240,21 @@ function DetailContent({ nft }: { nft: Nft }) {
     <div className="detail-layout">
       <div className="detail-mobile-actions">
         <Link to="/" search={parseCatalogSearch({})} className="round" aria-label="Voltar ao mercado"><Icon name="back" /></Link>
-        <button className="round" aria-label="Favoritar NFT" aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥' : '♡'}</button>
+        <button className="round" aria-label="Favoritar NFT" aria-pressed={favorite} disabled={favoriteBusy} onClick={toggleFavorite}>{favorite ? '♥' : '♡'}</button>
       </div>
       <div className="gallery">
         <div className="thumbs">{[0, 1, 2, 3].map((index) => <button type="button" key={index} aria-label={'Vista ' + (index + 1)} aria-pressed={photo === index} onClick={() => setPhoto(index)}><Artwork nft={nft} className={'view-' + index} /></button>)}</div>
-        <div className="gallery-main"><Artwork nft={nft} className={'view-' + photo} /><button className="round" type="button" aria-label="Ampliar imagem" onClick={() => setZoom(true)}><Icon name="zoom" /></button></div>
+        <div className="gallery-main">
+          <Artwork nft={nft} className={'view-' + photo} />
+          <Dialog>
+            <DialogTrigger asChild><button className="round" type="button" aria-label="Ampliar imagem"><Icon name="zoom" /></button></DialogTrigger>
+            <DialogContent className="zoom-modal" aria-describedby={undefined}>
+              <DialogTitle className="sr-only">Imagem ampliada</DialogTitle>
+              <DialogClose className="modal-close plain" aria-label="Fechar"><Icon name="close" /></DialogClose>
+              <Artwork nft={nft} className={'view-' + photo} />
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
       <div className="detail-copy">
         <h1>{nft.name}</h1>
@@ -229,7 +271,7 @@ function DetailContent({ nft }: { nft: Nft }) {
               <strong className="price mobile-title">{eth(new Decimal(edition.price).times(quantity).toFixed())}</strong>
               <div className="buy-actions">
                 <button className="primary" type="button" disabled={!ready || busy} onClick={() => void purchase(true)}><span className="desktop-title">COMPRAR</span><span className="mobile-title">Comprar NFT</span></button>
-                <button className="outline desktop-title" type="button" aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥ Favoritado' : '♡ Favoritar'}</button>
+                <button className="outline desktop-title" type="button" aria-pressed={favorite} disabled={favoriteBusy} onClick={toggleFavorite}>{favorite ? '♥ Favoritado' : '♡ Favoritar'}</button>
                 <button className="round add-icon" type="button" aria-label="Adicionar ao carrinho" disabled={!ready || busy} onClick={() => void purchase(false)}><Icon name="cart" /></button>
               </div>
             </>}
@@ -255,21 +297,15 @@ function DetailContent({ nft }: { nft: Nft }) {
           <p>A propriedade inclui a arte em alta resolução e acesso a lançamentos exclusivos para colecionadores.</p>
           <p><strong>Rede:</strong><br />Ethereum</p><p><strong>Direitos autorais:</strong><br />5% nas vendas secundárias.</p></div>}
     </section>
-    {zoom && <Modal label="Imagem ampliada" close={() => setZoom(false)} className="zoom-modal"><Artwork nft={nft} className={'view-' + photo} /></Modal>}
   </article>
 }
 
 export default function App() {
-  return <QueryClientProvider client={queryClient}><PreviewProvider><MarketplaceRouter /></PreviewProvider></QueryClientProvider>
+  return <QueryClientProvider client={queryClient}><PreviewProvider><RealtimeProvider><MarketplaceRouter /></RealtimeProvider></PreviewProvider></QueryClientProvider>
 }
 
 function MarketplaceRouter() {
-  const { user } = usePreview()
-  const session = useQuery({ ...sessionQuery, enabled: false })
-  if (session.isPending) return <p role="status">Carregando sessão...</p>
-  if (session.isError && !session.data) return <div role="alert">
-    <p>Falha ao carregar a sessão.</p>
-    <button onClick={() => void session.refetch()}>Tentar novamente</button>
-  </div>
+  const { user, sessionLoading } = usePreview()
+  if (sessionLoading) return <p role="status">Verificando sessão…</p>
   return <CartProvider userId={user?.email}><RouterProvider router={router} /></CartProvider>
 }

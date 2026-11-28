@@ -1,14 +1,12 @@
 import Decimal from 'decimal.js'
 import { http, HttpResponse } from 'msw'
 import type { CartQuote, QuoteErrorCode, QuotedLine, QuoteRequest } from '../cart/quote-contract'
-import { fixtures } from './catalog'
+import { currentCatalog } from './catalog'
 
 const Eth = Decimal.clone({ precision: 64 })
 
-type QuoteResult = { quote: CartQuote } | { code: QuoteErrorCode; status: number }
-
-function quoteError(code: QuoteErrorCode, status: number): QuoteResult {
-  return { code, status }
+function quoteError(code: QuoteErrorCode, status: number) {
+  return { code, status } as const
 }
 
 function isRequest(value: unknown): value is QuoteRequest {
@@ -20,7 +18,7 @@ function isRequest(value: unknown): value is QuoteRequest {
       typeof item.editionId === 'string' && Number.isSafeInteger(item.quantity) && item.quantity > 0)
 }
 
-export function calculateQuote(body: unknown): QuoteResult {
+export function buildQuote(body: unknown) {
   if (!isRequest(body)) return quoteError('INVALID_QUOTE', 400)
 
   const coupon = body.coupon?.trim().toUpperCase() || null
@@ -28,35 +26,37 @@ export function calculateQuote(body: unknown): QuoteResult {
   if (coupon && coupon !== 'KURIO10') return quoteError('INVALID_COUPON', 422)
 
   const items: QuotedLine[] = []
+  const catalog = currentCatalog()
   const seen = new Set<string>()
   let subtotal = new Eth(0)
   for (const line of body.items) {
     const key = JSON.stringify([line.nftId, line.editionId])
     if (seen.has(key)) return quoteError('INVALID_QUOTE', 400)
     seen.add(key)
-    const edition = fixtures.find((nft) => nft.id === line.nftId)?.editions.find((item) => item.id === line.editionId)
+    const edition = catalog.find((nft) => nft.id === line.nftId)?.editions.find((item) => item.id === line.editionId)
     if (!edition || line.quantity > edition.available) return quoteError('AVAILABILITY_CONFLICT', 409)
     const lineSubtotal = new Eth(edition.price).times(line.quantity)
-    items.push({ ...line, unitPrice: edition.price, available: edition.available, subtotal: lineSubtotal.toFixed() })
+    items.push({ nftId: line.nftId, editionId: line.editionId, quantity: line.quantity, unitPrice: edition.price,
+      available: edition.available, subtotal: lineSubtotal.toFixed() })
     subtotal = subtotal.plus(lineSubtotal)
   }
 
   const discount = coupon ? subtotal.times('0.1') : new Eth(0)
   const networkFee = new Eth(items.length ? '0.001' : '0')
-  return { quote: {
+  const quote: CartQuote = {
     items,
     coupon,
     subtotal: subtotal.toFixed(),
     discount: discount.toFixed(),
     networkFee: networkFee.toFixed(),
     total: subtotal.minus(discount).plus(networkFee).toFixed(),
-  } }
+  }
+  return { quote } as const
 }
 
 export const quoteHandlers = [
   http.post('/api/quotes', async ({ request }) => {
-    const result = calculateQuote(await request.json().catch(() => null))
-    return 'quote' in result ? HttpResponse.json(result.quote) :
-      HttpResponse.json({ code: result.code }, { status: result.status })
+    const result = buildQuote(await request.json().catch(() => null))
+    return 'quote' in result ? HttpResponse.json(result.quote) : HttpResponse.json({ code: result.code }, { status: result.status })
   }),
 ]

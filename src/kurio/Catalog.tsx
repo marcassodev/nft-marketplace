@@ -30,14 +30,14 @@ export function Hero() {
 }
 
 export function NftCard({ nft }: { nft: Nft }) {
-  const { favorite, toggleFavorite } = useFavorite(nft.id)
+  const { favorite, favoriteBusy, toggleFavorite } = useFavorite(nft.id)
   return <article className="nft-card">
     <Link className="nft-card-link" to="/nfts/$id" params={{ id: nft.id }}>
       <div className="card-image"><Artwork nft={nft} />{nft.rare && <span className="rare">RARO</span>}</div>
       <h3>{nft.name}</h3>
       <p className="price">{nft.editions[0] ? eth(nft.editions[0].price) : 'Sem edições'}</p>
     </Link>
-    <button className="round card-favorite" type="button" aria-label={favorite ? 'Remover dos favoritos' : 'Favoritar ' + nft.name} aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥' : <Icon name="heart" />}</button>
+    <button className="round card-favorite" type="button" aria-label={favorite ? 'Remover dos favoritos' : 'Favoritar ' + nft.name} aria-pressed={favorite} disabled={favoriteBusy} onClick={toggleFavorite}>{favorite ? '♥' : <Icon name="heart" />}</button>
   </article>
 }
 

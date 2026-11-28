@@ -2,6 +2,9 @@
 import { delay, http, HttpResponse } from 'msw'
 import { collections, parseCatalogSearch } from '../catalog/contracts'
 import type { CatalogResponse, Nft } from '../catalog/contracts'
+import { itemKey } from '../cart/storage'
+import { reservedQuantities } from './order-store'
+import { catalogOverride } from './catalog-overrides'
 
 const names = [
   ['Emerald Ape', '042', '1.19'], ['Violet Nomad', '314', '1.39'], ['Ivory Baron', '088', '1.79'],
@@ -30,11 +33,26 @@ export const fixtures: Nft[] = Array.from({ length: 45 }, (_, index) => {
 })
 const counts = Object.fromEntries(collections.map((collection) => [collection, fixtures.filter((nft) => nft.collection === collection).length]))
 
+export function currentCatalog() {
+  const reserved = reservedQuantities()
+  return fixtures.map((nft) => {
+    const { editions } = catalogOverride(nft.id)
+    return {
+      ...nft,
+      editions: nft.editions.map((edition) => {
+        const key = itemKey({ nftId: nft.id, editionId: edition.id })
+        const current = { ...edition, ...editions[key] }
+        return { ...current, available: Math.max(0, current.available - (reserved.get(key) ?? 0)) }
+      }),
+    }
+  })
+}
+
 export const handlers = [
   http.get('/api/nfts', async ({ request }) => {
     const search = parseCatalogSearch(Object.fromEntries(new URL(request.url).searchParams))
     await delay(search.q.length === 1 ? 350 : 90)
-    const items = fixtures.filter((nft) =>
+    const items = currentCatalog().filter((nft) =>
       (!search.collection || nft.collection === search.collection) &&
       nft.name.toLowerCase().includes(search.q.trim().toLowerCase()),
     )
@@ -50,7 +68,7 @@ export const handlers = [
   }),
   http.get('/api/nfts/:id', async ({ params }) => {
     await delay(100)
-    const nft = fixtures.find((item) => item.id === params.id)
+    const nft = currentCatalog().find((item) => item.id === params.id)
     return nft ? HttpResponse.json(nft) : HttpResponse.json({ code: 'NFT_NOT_FOUND' }, { status: 404 })
   }),
 ]

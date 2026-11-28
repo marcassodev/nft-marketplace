@@ -1,137 +1,61 @@
-import axios from 'axios'
-import { useEffect, useState } from 'react'
+﻿import axios from 'axios'
+import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import type { Edition, Nft } from '../catalog/contracts'
-import { nftQuery } from '../catalog/queries'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CartContext } from './context'
-import { mergeVisitorCart } from './merge'
-import { accountKey, cartItem, cartStorageKey, itemKey, readCart, updateCart, writeCart } from './storage'
-import type { Order } from '../orders/contracts'
+import { cartKey, cartQuery, changeCart } from './cart-api'
+import type { CartChange } from './cart-api'
 import type { CartItem } from './storage'
+import type { CartResponse } from './cart-contract'
+import { sessionTokens } from '../kurio/session'
 
 export function CartProvider({ children, userId }: { children: ReactNode; userId?: string }) {
-  const owner = userId === undefined ? null : accountKey(userId)
-  return <ScopedCart key={owner ?? 'visitor'} owner={owner}>{children}</ScopedCart>
+  const token = userId ? sessionTokens.get() : null
+  return <ScopedCart key={token ?? 'visitor'} owner={userId ?? null} token={token}>{children}</ScopedCart>
 }
 
-function ScopedCart({ children, owner }: { children: ReactNode; owner: string | null }) {
-  const queryClient = useQueryClient()
-  const [items, setItems] = useState(() => {
-    try { return readCart().visitor } catch { return [] }
-  })
-  const [mergeStatus, setMergeStatus] = useState<'pending' | 'ready' | 'error'>(owner ? 'pending' : 'ready')
-  const [attempt, setAttempt] = useState(0)
+function ScopedCart({ children, owner, token }: { children: ReactNode; owner: string | null; token: string | null }) {
+  const client = useQueryClient()
+  const key = cartKey(owner)
+  const query = useQuery(cartQuery(owner, token))
+  const mutation = useMutation({ mutationFn: (change: CartChange) => changeCart(change, token) })
   const [error, setError] = useState('')
-  const ready = mergeStatus === 'ready'
+  const ready = query.data !== undefined
 
-  useEffect(() => {
-    if (owner === null) return
-    let active = true
-
-    async function getNft(id: string) {
-      try {
-        return await queryClient.fetchQuery({ ...nftQuery(id), staleTime: 0 })
-      } catch (error) {
-        if (axios.isAxiosError(error) && error.response?.status === 404) return null
-        throw error
-      }
-    }
-
-    void mergeVisitorCart(owner, getNft, () => active).then((merged) => {
-      if (!active || merged === null) return
-      setItems(merged)
-      setMergeStatus('ready')
-    }).catch(() => {
-      if (active) setMergeStatus('error')
-    })
-    return () => { active = false }
-  }, [attempt, owner, queryClient])
-
-  useEffect(() => {
-    function refresh(event: StorageEvent) {
-      if (event.key !== cartStorageKey && event.key !== null) return
-      try {
-        const stored = readCart()
-        setItems(owner === null ? stored.visitor : stored.accounts[owner] ?? [])
-      } catch {
-        setError('Could not read the cart.')
-      }
-    }
-    window.addEventListener('storage', refresh)
-    return () => window.removeEventListener('storage', refresh)
-  }, [owner])
-
-  async function update(change: (current: CartItem[]) => CartItem[] | string, orderId?: string) {
-    if (!ready) return 'The cart is not ready yet.'
+  async function update(change: CartChange) {
+    if (!ready) return 'Aguarde o carregamento do carrinho.'
     try {
-      const next = await updateCart(() => {
-        const stored = readCart()
-        const items = owner === null ? stored.visitor : stored.accounts[owner] ?? []
-        if (orderId && stored.consumedOrders?.includes(orderId)) return items
-        const next = change(items)
-        if (typeof next === 'string') return next
-        if (orderId) stored.consumedOrders = [...(stored.consumedOrders ?? []), orderId]
-        if (owner === null) stored.visitor = next
-        else stored.accounts[owner] = next
-        writeCart(stored)
-        return next
-      })
-      if (typeof next === 'string') return next
-      setItems(next)
+      await client.cancelQueries({ queryKey: key, exact: true })
+      const result = await mutation.mutateAsync(change)
+      if (token === sessionTokens.get()) {
+        client.setQueryData<CartResponse>(key, (current) => current && current.version > result.version ? current : result)
+      }
       return null
-    } catch {
-      return 'Could not save the cart. Try again.'
+    } catch (error) {
+      if (axios.isAxiosError<{ code: string; available?: number }>(error)) {
+        const data = error.response?.data
+        if (data?.code === 'AVAILABILITY_CONFLICT') return 'Apenas ' + data.available + ' disponíveis nesta edição.'
+        if (data?.code === 'INVALID_CART_LINE') return 'Informe uma quantidade inteira e válida.'
+        if (data?.code === 'CART_LINE_NOT_FOUND') return 'Esta edição não está mais disponível no carrinho.'
+      }
+      if (token === sessionTokens.get()) void client.invalidateQueries({ queryKey: key, exact: true })
+      return 'Não foi possível salvar o carrinho. Tente novamente.'
     }
   }
 
-  async function add(nft: Nft, edition: Edition, quantity: number) {
-    if (!Number.isSafeInteger(quantity) || quantity < 1) return 'Enter a whole quantity of at least 1.'
-    return update((current) => {
-      const item = cartItem(nft, edition, quantity)
-      const key = itemKey(item)
-      const existing = current.find((line) => itemKey(line) === key)
-      item.quantity += existing?.quantity ?? 0
-      if (item.quantity > edition.available) return `Apenas ${edition.available} disponíveis nesta edição.`
-      return existing ? current.map((line) => itemKey(line) === key ? item : line) : [...current, item]
-    })
-  }
-
-  async function setQuantity(item: CartItem, quantity: number) {
-    if (!Number.isSafeInteger(quantity) || quantity < 1) return 'Informe uma quantidade válida.'
-    try {
-      const nft = await queryClient.fetchQuery(nftQuery(item.nftId))
-      const edition = nft.editions.find(({ id }) => id === item.editionId)
-      if (!edition || quantity > edition.available) return 'Quantidade indisponível para esta edição.'
-      return update((current) => current.map((line) => itemKey(line) === itemKey(item) ? cartItem(nft, edition, quantity) : line))
-    } catch {
-      return 'Não foi possível consultar o estoque.'
-    }
-  }
-
-  async function remove(key: string) {
-    setError(await update((current) => current.filter((item) => itemKey(item) !== key)) ?? '')
-  }
-
-  function retry() {
-    setMergeStatus('pending')
-    setAttempt((previous) => previous + 1)
+  async function remove(item: CartItem) {
+    setError(await update({ action: 'remove', line: item }) ?? '')
   }
 
   return <CartContext.Provider value={{
-    items: ready ? items : [],
-    add,
-    setQuantity,
-    consumeOrder: (order: Order) => update((current) => {
-      const purchased = new Map(order.quote.items.map((item) => [itemKey(item), item.quantity]))
-      return current.flatMap((item) => {
-        const quantity = item.quantity - (purchased.get(itemKey(item)) ?? 0)
-        return quantity > 0 ? [{ ...item, quantity }] : []
-      })
-    }, order.id),
+    items: query.data?.items ?? [],
+    add: (nft, edition, quantity) => update({ action: 'add', line: { nftId: nft.id, editionId: edition.id, quantity } }),
+    setQuantity: (item, quantity) => update({ action: 'quantity', line: { nftId: item.nftId, editionId: item.editionId, quantity } }),
+    applyPurchase: (orderId) => update({ action: 'purchase', orderId }),
     remove,
     ready,
-    retry,
-    error: mergeStatus === 'error' ? 'Não foi possível mesclar o carrinho de visitante.' : error,
+    retry: () => void query.refetch(),
+    error: query.isError ? (axios.isAxiosError<{ code: string }>(query.error) && query.error.response?.data.code === 'CART_MERGE_UNAVAILABLE'
+      ? 'Não foi possível mesclar o carrinho de visitante.' : 'Não foi possível carregar o carrinho.') : error,
   }}>{children}</CartContext.Provider>
 }

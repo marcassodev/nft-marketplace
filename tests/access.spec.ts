@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test'
 
+test('favorite mutation rolls back on an API error and succeeds on retry', async ({ page }) => {
+  await page.goto('/login?next=/nfts/orbit-1')
+  await page.getByLabel('E-mail').fill('lia@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('Kurio-demo-2026')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page).toHaveURL(/\/nfts\/orbit-1/)
+  const favorite = page.getByRole('button', { name: /Favorit/ })
+  await page.evaluate(() => fetch('/api/mock/favorites/fail-next', { method: 'POST' }))
+  await favorite.click()
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('alert')).toHaveText('Não foi possível atualizar os favoritos. Tente novamente.')
+  await expect(favorite).toHaveAttribute('aria-pressed', 'false')
+  await favorite.click()
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await page.goto('/favoritos')
+  await expect(page.getByRole('link', { name: /Emerald Ape #042/ })).toBeVisible()
+})
+
 test('guest routes require an account and auth has its own page', async ({ page }) => {
   for (const path of ['/checkout', '/favoritos', '/perfil', '/carteiras', '/confirmacao']) {
     await page.goto(path)
@@ -25,6 +43,7 @@ test('favorites belong to the signed-in account', async ({ page }) => {
   await page.goto('/favoritos')
   await expect(page.getByRole('link', { name: /Emerald Ape #042/ })).toBeVisible()
   await page.getByRole('button', { name: /Sair/ }).click()
+  await expect(page).toHaveURL((url) => url.pathname === '/')
   await page.goto('/login')
   await page.getByLabel('E-mail').fill('primeira@example.test')
   await page.getByLabel('Senha', { exact: true }).fill('senha-incorreta')
@@ -41,16 +60,22 @@ test('favorites belong to the signed-in account', async ({ page }) => {
   await expect(page.getByText('Você ainda não tem NFTs favoritos.')).toBeVisible()
 })
 
-test('expired checkout session returns to login and preserves its coupon', async ({ page }) => {
-  await page.goto('/register')
-  await page.getByLabel('Nome de usuário').fill('Colecionadora')
-  await page.getByLabel('E-mail').fill('expires@example.test')
-  await page.getByLabel('Senha', { exact: true }).fill('demo-pass-123')
-  await page.getByLabel('Confirmar senha').fill('demo-pass-123')
-  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
-  await expect(page).toHaveURL(/\/perfil/)
-  await page.clock.setFixedTime(Date.now() + 2 * 60 * 60 * 1000)
-  await page.goto('/checkout?coupon=KURIO10')
+test('fixture login survives refresh and logout invalidates its token', async ({ page }) => {
+  await page.goto('/perfil')
   await expect(page).toHaveURL(/\/login\?next=/)
-  expect(new URL(page.url()).searchParams.get('next')).toBe('/checkout?coupon=KURIO10')
+  await page.getByLabel('E-mail').fill('lia@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('Kurio-demo-2026')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page).toHaveURL(/\/perfil$/)
+  await expect(page.getByLabel('E-mail')).toHaveValue('lia@example.test')
+  await page.reload()
+  await expect(page.getByLabel('E-mail')).toHaveValue('lia@example.test')
+  const token = await page.evaluate(() => sessionStorage.getItem('kurio.session.token'))
+  await page.getByRole('button', { name: /Sair/ }).click()
+  await expect(page).toHaveURL((url) => url.pathname === '/')
+  const status = await page.evaluate(async (token) => {
+    const response = await fetch('/api/session', { headers: { Authorization: 'Bearer ' + token } })
+    return response.status
+  }, token)
+  expect(status).toBe(401)
 })
