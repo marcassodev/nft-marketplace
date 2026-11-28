@@ -1,5 +1,9 @@
 /* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState } from 'react'
+import { createContext, useContext } from 'react'
+import axios from 'axios'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { sessionApi, sessionQuery } from '../session/api'
+import type { Credentials, SessionResponse, SessionUser } from '../session/api'
 import type { ReactNode } from 'react'
 
 function read<T>(storage: Storage, key: string, fallback: T): T {
@@ -9,35 +13,12 @@ function read<T>(storage: Storage, key: string, fallback: T): T {
   } catch { return fallback }
 }
 
-interface PreviewUser { name: string; email: string }
-interface DemoAccount extends PreviewUser { salt: number[]; verifier: string }
-interface Credentials { email: string; password: string; name?: string }
-
-const accountKey = (email: string) => 'kurio.demo.account.' + email
 const favoriteKey = (email: string) => 'kurio.demo.favorites.' + email
-const sessionKey = 'kurio.demo.session'
-const getAccount = (email: string) => read<DemoAccount | null>(localStorage, accountKey(email), null)
-const publicUser = ({ name, email }: PreviewUser): PreviewUser => ({ name, email })
-
-async function passwordVerifier(password: string, salt: number[]) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(salt), iterations: 600_000, hash: 'SHA-256' }, key, 256)
-  return Array.from(new Uint8Array(bits)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function activeAccount() {
-  const email = read<string | null>(sessionStorage, sessionKey, null)
-  return email ? getAccount(email) : null
-}
-
-export function hasPreviewSession() {
-  return activeAccount() !== null
-}
 
 interface PreviewContext {
-  user: PreviewUser | null
+  user: SessionUser | null
   authenticate: (credentials: Credentials) => Promise<string | null>
-  signOut: () => void
+  signOut: () => Promise<boolean>
   favorites: string[]
   toggleFavorite: (id: string) => void
 }
@@ -45,38 +26,49 @@ interface PreviewContext {
 const Context = createContext<PreviewContext | null>(null)
 
 export function PreviewProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState(() => {
-    const account = activeAccount()
-    return account ? publicUser(account) : null
+  const client = useQueryClient()
+  const session = useQuery({ ...sessionQuery, refetchInterval: 30_000 })
+  const user = session.data?.user ?? null
+  const favoriteQuery = useQuery({
+    queryKey: ['preview-favorites', user?.email],
+    queryFn: () => read<string[]>(localStorage, favoriteKey(user!.email), []),
+    enabled: Boolean(user),
   })
-  const [favorites, setFavorites] = useState(() => user ? read<string[]>(localStorage, favoriteKey(user.email), []) : [])
+  const favorites = user ? favoriteQuery.data ?? [] : []
+  const login = useMutation({
+    mutationFn: async (credentials: Credentials) => (await sessionApi.post<SessionResponse>(
+      credentials.name === undefined ? '/login' : '/register', credentials,
+    )).data,
+  })
+  const logout = useMutation({ mutationFn: () => sessionApi.post('/logout') })
 
-  async function authenticate({ email, password, name }: Credentials) {
+  async function replaceSession(data: SessionResponse) {
+    await client.cancelQueries({ queryKey: sessionQuery.queryKey })
+    client.removeQueries({ queryKey: ['preview-favorites'] })
+    client.removeQueries({ queryKey: ['cart-quote'] })
+    client.removeQueries({ queryKey: ['order'] })
+    client.setQueryData(sessionQuery.queryKey, data)
+  }
+
+  async function authenticate(credentials: Credentials) {
     try {
-      const account = getAccount(email)
-      if (name !== undefined) {
-        if (!name.trim()) return 'Informe um nome de usuário.'
-        if (account) return 'Já existe uma conta com este e-mail.'
-        const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)))
-        const verifier = await passwordVerifier(password, salt)
-        if (getAccount(email)) return 'Já existe uma conta com este e-mail.'
-        localStorage.setItem(accountKey(email), JSON.stringify({ name, email, salt, verifier }))
-      } else if (!account || await passwordVerifier(password, account.salt) !== account.verifier) {
-        return 'E-mail ou senha inválidos.'
-      }
-      sessionStorage.setItem(sessionKey, JSON.stringify(email))
-      setFavorites(read<string[]>(localStorage, favoriteKey(email), []))
-      setUser(name !== undefined ? { name, email } : publicUser(account!))
+      await replaceSession(await login.mutateAsync(credentials))
       return null
-    } catch {
-      return 'Não foi possível acessar a conta de demonstração.'
+    } catch (error) {
+      return axios.isAxiosError<{ message: string }>(error)
+        ? error.response?.data.message ?? 'Falha ao acessar a conta.'
+        : 'Falha ao acessar a conta.'
     }
   }
 
-  function signOut() {
-    sessionStorage.removeItem(sessionKey)
-    setFavorites([])
-    setUser(null)
+  async function signOut() {
+    try {
+      await logout.mutateAsync()
+      await replaceSession({ user: null })
+      return true
+    } catch {
+      return false
+    }
   }
 
   function toggleFavorite(id: string) {
@@ -85,7 +77,7 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     const current = read<string[]>(localStorage, key, [])
     const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
     localStorage.setItem(key, JSON.stringify(next))
-    setFavorites(next)
+    client.setQueryData(['preview-favorites', user.email], next)
   }
 
   return <Context.Provider value={{ user, authenticate, signOut, favorites, toggleFavorite }}>{children}</Context.Provider>

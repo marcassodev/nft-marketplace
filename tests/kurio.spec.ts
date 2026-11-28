@@ -78,3 +78,40 @@ test('Kurio cart uses the API quote and forwards the applied coupon', async ({ p
   await expect(page).toHaveURL(/\/checkout\?coupon=KURIO10/)
   await expect(page.locator('.grand-total')).toContainText('1.072 ETH')
 })
+
+test('a lost order response can be recovered after refreshing checkout', async ({ page, viewport }) => {
+  await page.goto('/register')
+  await page.getByLabel('Nome de usuário').fill('Recuperação')
+  await page.getByLabel('E-mail').fill('recover@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('demo-test-123')
+  await page.getByLabel('Confirmar senha').fill('demo-test-123')
+  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
+  await expect(page).toHaveURL(/\/perfil/)
+  await page.goto('/nfts/orbit-1')
+  await page.getByRole('button', { name: /^Comprar( NFT)?$/i }).click()
+  await page.getByRole('link', { name: 'Conectar e finalizar' }).click()
+
+  async function fillCheckout() {
+    if ((viewport?.width ?? 0) <= 700) return
+    await page.getByLabel('Nome de exibição').fill('Galeria')
+    await page.getByLabel('Nome de usuário').fill('galeria')
+    await page.getByLabel('Rede', { exact: false }).first().selectOption('Ethereum')
+    await page.getByLabel('Nome do perfil').fill('Galeria')
+    await page.getByLabel('Endereço da carteira').fill('0xA91F123')
+    await page.getByLabel('Tipo de carteira').selectOption('MetaMask')
+    await page.getByLabel('E-mail').fill('recover@example.test')
+  }
+
+  await fillCheckout()
+  await page.evaluate(() => sessionStorage.setItem('kurio.scenario', 'order-response-lost'))
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  await expect(page.getByRole('alert')).toContainText('retomar a mesma tentativa')
+  await page.reload()
+  await fillCheckout()
+  const recovered = page.waitForResponse((response) => response.url().endsWith('/api/orders') && response.status() === 200)
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  const order = await (await recovered).json()
+  await expect(page.getByText('Transação: ' + order.transactionId)).toBeVisible()
+  await page.goto('/cart')
+  await expect(page.getByText('Seu carrinho está vazio.')).toBeVisible()
+})

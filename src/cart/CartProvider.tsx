@@ -7,6 +7,7 @@ import { nftQuery } from '../catalog/queries'
 import { CartContext } from './context'
 import { mergeVisitorCart } from './merge'
 import { accountKey, cartItem, cartStorageKey, itemKey, readCart, updateCart, writeCart } from './storage'
+import type { Order } from '../orders/contracts'
 import type { CartItem } from './storage'
 
 export function CartProvider({ children, userId }: { children: ReactNode; userId?: string }) {
@@ -61,13 +62,16 @@ function ScopedCart({ children, owner }: { children: ReactNode; owner: string | 
     return () => window.removeEventListener('storage', refresh)
   }, [owner])
 
-  async function update(change: (current: CartItem[]) => CartItem[] | string) {
+  async function update(change: (current: CartItem[]) => CartItem[] | string, orderId?: string) {
     if (!ready) return 'The cart is not ready yet.'
     try {
       const next = await updateCart(() => {
         const stored = readCart()
-        const next = change(owner === null ? stored.visitor : stored.accounts[owner] ?? [])
+        const items = owner === null ? stored.visitor : stored.accounts[owner] ?? []
+        if (orderId && stored.consumedOrders?.includes(orderId)) return items
+        const next = change(items)
         if (typeof next === 'string') return next
+        if (orderId) stored.consumedOrders = [...(stored.consumedOrders ?? []), orderId]
         if (owner === null) stored.visitor = next
         else stored.accounts[owner] = next
         writeCart(stored)
@@ -118,7 +122,13 @@ function ScopedCart({ children, owner }: { children: ReactNode; owner: string | 
     items: ready ? items : [],
     add,
     setQuantity,
-    clear: () => update(() => []),
+    consumeOrder: (order: Order) => update((current) => {
+      const purchased = new Map(order.quote.items.map((item) => [itemKey(item), item.quantity]))
+      return current.flatMap((item) => {
+        const quantity = item.quantity - (purchased.get(itemKey(item)) ?? 0)
+        return quantity > 0 ? [{ ...item, quantity }] : []
+      })
+    }, order.id),
     remove,
     ready,
     retry,

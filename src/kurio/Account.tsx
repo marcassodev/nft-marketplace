@@ -88,7 +88,7 @@ export function Account({ view }: { view: typeof profileLinks[number][2] }) {
       <h2>Meu perfil</h2>
       <nav aria-label="Meu perfil">
         {profileLinks.map(([symbol, label, route]) => <Link key={route} to={route} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><span aria-hidden="true">{symbol}</span>{label}</Link>)}
-        {user ? <button className="plain" onClick={() => { signOut(); void navigate({ to: '/', search: parseCatalogSearch({}) }) }}>↪ Sair</button> :
+        {user ? <button className="plain" onClick={async () => { if (await signOut()) void navigate({ to: '/', search: parseCatalogSearch({}) }) }}>↪ Sair</button> :
           <Link to="/login"><Icon name="account" />Entrar</Link>}
       </nav>
     </aside>

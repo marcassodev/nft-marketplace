@@ -2,7 +2,7 @@ import { useState } from 'react'
 import axios from 'axios'
 import Decimal from 'decimal.js'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, Link, Navigate, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/react-router'
 import { collections, parseCatalogSearch } from './catalog/contracts'
 import type { CatalogSearch, Nft } from './catalog/contracts'
 import { catalogQuery, nftQuery } from './catalog/queries'
@@ -14,8 +14,9 @@ import { Artwork, Icon, Modal, Stepper } from './kurio/art'
 import { eth } from './kurio/format'
 import { Account, Auth } from './kurio/Account'
 import { Checkout, Confirmation } from './kurio/Checkout'
-import { hasPreviewSession, PreviewProvider, usePreview } from './kurio/preview'
-import { authSearch } from './kurio/access'
+import { PreviewProvider, usePreview } from './kurio/preview'
+import { sessionQuery } from './session/api'
+import { authSearch, requiresAccount } from './kurio/access'
 import { useFavorite } from './kurio/useFavorite'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 0 } } })
@@ -26,8 +27,8 @@ const rootRoute = createRootRoute({
 const catalogRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', validateSearch: parseCatalogSearch, component: Catalog })
 const detailRoute = createRoute({ getParentRoute: () => rootRoute, path: '/nfts/$id', component: Detail })
 const cartRoute = createRoute({ getParentRoute: () => rootRoute, path: '/cart', component: CartPage })
-function requireAccount({ location }: { location: { href: string } }) {
-  if (!hasPreviewSession()) throw redirect({ to: '/login', search: { next: location.href }, replace: true })
+async function requireAccount({ location }: { location: { href: string } }) {
+  if (!(await queryClient.fetchQuery(sessionQuery)).user) throw redirect({ to: '/login', search: { next: location.href }, replace: true })
 }
 const checkoutRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/checkout', beforeLoad: requireAccount,
@@ -52,7 +53,12 @@ declare module '@tanstack/react-router' {
 
 function Shell() {
   const route = useRouterState({ select: (state) => state.matches[1]?.routeId })
+  const location = useRouterState({ select: (state) => state.location })
+  const { user } = usePreview()
   if (route === '/login' || route === '/register') return <Outlet />
+  if (!user && requiresAccount(location.pathname)) {
+    return <Navigate to="/login" search={{ next: location.href }} replace />
+  }
   return <ShellContent />
 }
 
@@ -259,5 +265,11 @@ export default function App() {
 
 function MarketplaceRouter() {
   const { user } = usePreview()
+  const session = useQuery({ ...sessionQuery, enabled: false })
+  if (session.isPending) return <p role="status">Carregando sessão...</p>
+  if (session.isError && !session.data) return <div role="alert">
+    <p>Falha ao carregar a sessão.</p>
+    <button onClick={() => void session.refetch()}>Tentar novamente</button>
+  </div>
   return <CartProvider userId={user?.email}><RouterProvider router={router} /></CartProvider>
 }

@@ -2,4 +2,8 @@
 import { handlers } from './catalog'
 import { quoteHandlers } from './quotes'
 
-export const worker = setupWorker(...handlers, ...quoteHandlers)
+import { sessionHandlers } from './session'
+
+import { orderHandlers } from './orders'
+
+export const worker = setupWorker(...handlers, ...quoteHandlers, ...sessionHandlers, ...orderHandlers)

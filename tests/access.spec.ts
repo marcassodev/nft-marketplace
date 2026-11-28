@@ -40,3 +40,17 @@ test('favorites belong to the signed-in account', async ({ page }) => {
   await page.goto('/favoritos')
   await expect(page.getByText('Você ainda não tem NFTs favoritos.')).toBeVisible()
 })
+
+test('expired checkout session returns to login and preserves its coupon', async ({ page }) => {
+  await page.goto('/register')
+  await page.getByLabel('Nome de usuário').fill('Colecionadora')
+  await page.getByLabel('E-mail').fill('expires@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('demo-pass-123')
+  await page.getByLabel('Confirmar senha').fill('demo-pass-123')
+  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
+  await expect(page).toHaveURL(/\/perfil/)
+  await page.clock.setFixedTime(Date.now() + 2 * 60 * 60 * 1000)
+  await page.goto('/checkout?coupon=KURIO10')
+  await expect(page).toHaveURL(/\/login\?next=/)
+  expect(new URL(page.url()).searchParams.get('next')).toBe('/checkout?coupon=KURIO10')
+})

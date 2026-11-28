@@ -1,22 +1,24 @@
 import { parseCatalogSearch } from '../catalog/contracts'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import axios from 'axios'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { orderQuery, placeOrder } from '../orders/api'
+import type { OrderRequest } from '../orders/contracts'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { CompactItems, Summary } from '../cart/CartPage'
 import { requestCartQuote } from '../cart/quote-query'
-import type { CartQuote } from '../cart/quote-contract'
 import { useCartQuote } from '../cart/useCartQuote'
 import { useCart } from '../cart/context'
-import type { CartItem } from '../cart/storage'
 import { WalletFields } from './Account'
 import { Icon } from './art'
 import { eth } from './format'
 import { usePreview } from './preview'
 
 const providers = ['WalletConnect', 'MetaMask', 'Coinbase Wallet']
-interface Receipt { items: CartItem[]; quote: CartQuote; provider: string; date: string }
+interface Attempt { request: OrderRequest; key: string }
 
 export function Checkout({ coupon = '' }: { coupon?: string }) {
-  const { items, clear, ready } = useCart()
+  const { items, consumeOrder, ready } = useCart()
   const { user } = usePreview()
   const navigate = useNavigate()
   const [provider, setProvider] = useState('Coinbase Wallet')
@@ -24,7 +26,10 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
   const [otherWallet, setOtherWallet] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [message, setMessage] = useState('')
-  const receiptKey = 'kurio.receipt.' + user?.email
+  const receiptKey = 'kurio.order.last.' + user?.email
+  const attemptKey = 'kurio.order.attempt.' + user?.email
+  const submitting = useRef(false)
+  const orderMutation = useMutation({ mutationFn: (attempt: Attempt) => placeOrder(attempt.request, attempt.key) })
   const walletKey = 'kurio.wallet.' + (user?.email ?? 'guest')
   const defaults = JSON.parse(sessionStorage.getItem(walletKey) || '{}') as Record<string, string>
   const reserve = JSON.parse(sessionStorage.getItem(walletKey + '.secondary') || '{}') as Record<string, string>
@@ -39,33 +44,47 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
     <div className="page-heading"><Link to="/cart" className="round mobile-title" aria-label="Voltar ao carrinho"><Icon name="back" /></Link><h1>Pagamento com carteira</h1></div>
     <form className="checkout-layout" noValidate onSubmit={async (event) => {
       event.preventDefault()
-      if (processing || !quote || quotation.isFetching) return
+      if (submitting.current || !quote || quotation.isFetching) return
       if (!window.matchMedia('(max-width: 700px)').matches && !event.currentTarget.reportValidity()) return
+      submitting.current = true
       setProcessing(true)
       setMessage('')
       try {
-        const fresh = await requestCartQuote({ items: lines, coupon })
-        if (JSON.stringify(fresh) !== JSON.stringify(quote)) {
-          await quotation.refetch()
-          setMessage('A cotação mudou. Revise os valores antes de confirmar novamente.')
-          setProcessing(false)
+        let attempt = JSON.parse(sessionStorage.getItem(attemptKey) ?? 'null') as Attempt | null
+        if (!attempt) {
+          const fresh = await requestCartQuote({ items: lines, coupon })
+          if (JSON.stringify(fresh) !== JSON.stringify(quote)) {
+            await quotation.refetch()
+            setMessage('A cotação mudou. Revise os valores antes de confirmar novamente.')
+            return
+          }
+          attempt = { request: { quote: fresh, wallet: provider }, key: crypto.randomUUID() }
+          sessionStorage.setItem(attemptKey, JSON.stringify(attempt))
+        }
+        const order = await orderMutation.mutateAsync(attempt)
+        if (order.status !== 'confirmed') {
+          if (order.status === 'declined') sessionStorage.removeItem(attemptKey)
+          setMessage(order.status === 'declined' ? 'Pagamento recusado.' : 'Pagamento pendente. Consulte novamente.')
           return
         }
-        const receipt: Receipt = {
-          items: items.map((item, index) => ({ ...item, price: fresh.items[index].unitPrice })),
-          quote: fresh, provider, date: new Date().toISOString(),
-        }
-        sessionStorage.setItem(receiptKey, JSON.stringify(receipt))
-        const error = await clear()
+        const error = await consumeOrder(order)
         if (error) {
-          sessionStorage.removeItem(receiptKey)
           setMessage(error)
-          setProcessing(false)
           return
         }
+        sessionStorage.setItem(receiptKey, order.id)
+        sessionStorage.removeItem(attemptKey)
         await navigate({ to: '/confirmacao' })
-      } catch {
-        setMessage('Não foi possível confirmar a compra de demonstração.')
+      } catch (error) {
+        if (axios.isAxiosError(error) && error.response?.status === 409) {
+          sessionStorage.removeItem(attemptKey)
+          await quotation.refetch()
+          setMessage('A compra mudou. Revise a cotação antes de confirmar novamente.')
+        } else {
+          setMessage('Não foi possível consultar o pedido. Tente novamente para retomar a mesma tentativa.')
+        }
+      } finally {
+        submitting.current = false
         setProcessing(false)
       }
     }}>
@@ -106,21 +125,28 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
 
 export function Confirmation() {
   const { user } = usePreview()
-  let receipt: Receipt | null = null
-  try { receipt = JSON.parse(sessionStorage.getItem('kurio.receipt.' + user?.email) || 'null') as Receipt | null } catch { /* See the empty state. */ }
-  if (!receipt?.quote) return <div className="empty"><h1>Confirmação</h1><p>Nenhuma compra para exibir.</p><Link className="primary" to="/" search={parseCatalogSearch({})}>Voltar ao mercado</Link></div>
+  const id = sessionStorage.getItem('kurio.order.last.' + user?.email)
+  const order = useQuery(orderQuery(user?.email, id))
+  if (id && order.isPending) return <p role="status">Carregando pedido...</p>
+  if (order.isError) return <div role="alert"><p>Falha ao consultar o pedido.</p><button onClick={() => void order.refetch()}>Tentar novamente</button></div>
+  const receipt = order.data
+  if (receipt?.status !== 'confirmed') return <div className="empty"><h1>Confirmação</h1><p>Nenhuma compra para exibir.</p><Link className="primary" to="/" search={parseCatalogSearch({})}>Voltar ao mercado</Link></div>
+  const items = receipt.quote.items.map((line, index) => ({
+    ...line, ...receipt.items[index], price: line.unitPrice,
+  }))
 
   return <article className="receipt">
     <Link className="receipt-close plain" to="/" search={parseCatalogSearch({})} aria-label="Fechar"><Icon name="close" /></Link>
     <div className="receipt-icon" aria-hidden="true">♧</div>
     <h1>Seus NFTs agora estão na sua carteira</h1>
     <div className="receipt-meta">
-      <div><span>Data da transação</span><strong>{new Date(receipt.date).toLocaleDateString('pt-BR')}</strong></div>
+      <div><span>Data da transação</span><strong>{new Date(receipt.createdAt).toLocaleDateString('pt-BR')}</strong></div>
       <div><span>Total</span><strong>{eth(receipt.quote.total)}</strong></div>
-      <div><span>Carteira</span><strong>{receipt.provider}</strong></div>
+      <div><span>Carteira</span><strong>{receipt.wallet}</strong></div>
     </div>
+    <p>Transação: {receipt.transactionId}</p>
     <h2>Detalhes da transação</h2>
-    <CompactItems items={receipt.items} />
+    <CompactItems items={items} />
     <Summary quote={receipt.quote} />
     <p className="muted">Transação simulada para demonstração da Kurio.</p>
     <Link className="primary" to="/carteiras">Ver na carteira</Link>

@@ -12,6 +12,7 @@ export interface CartItem {
 }
 
 interface CartStorage {
+  consumedOrders?: string[]
   visitor: CartItem[]
   accounts: Record<string, CartItem[]>
 }
@@ -51,7 +52,11 @@ export function readCart(): CartStorage {
         if (key.startsWith('account:') && Array.isArray(items)) accounts[key] = items.filter(isCartItem)
       }
     }
-    return { visitor: Array.isArray(cart.visitor) ? cart.visitor.filter(isCartItem) : [], accounts }
+    return {
+      visitor: Array.isArray(cart.visitor) ? cart.visitor.filter(isCartItem) : [],
+      accounts,
+      consumedOrders: Array.isArray(cart.consumedOrders) ? cart.consumedOrders.filter((id: unknown) => typeof id === 'string') : [],
+    }
   } catch {
     return empty
   }
