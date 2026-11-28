@@ -38,4 +38,15 @@ As artes em `public/kurio` foram geradas para o protótipo.
 
 ## API de cotação
 
-`POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. O checkout consulta uma nova cotação antes de confirmar.
+`POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. A API de pedidos recalcula a cotação antes de aceitar a compra.
+
+## API de pedidos
+
+| Rota | Contrato |
+| --- | --- |
+| `POST /api/orders` | Recebe `{ reviewedQuote, provider }` e o cabeçalho `Idempotency-Key`. Responde com o pedido (201 na criação, 200 no reenvio). A mesma chave com conteúdo diferente, uma cotação alterada ou falta de estoque retornam 409. |
+| `GET /api/orders/:key` | Consulta a tentativa na conta ativa. Retorna o estado `pending`, `confirmed` ou `declined` e o snapshot. Uma chave ausente ou de outra conta retorna 404. |
+
+As duas rotas retornam 401 quando não há sessão de demonstração. Pedidos pendentes reservam estoque. A recusa libera a reserva e a confirmação mantém as unidades baixadas. O navegador guarda a referência da tentativa para retomar a consulta após recarregar a página. O carrinho aplica a baixa das quantidades compradas uma vez por pedido.
+
+Com itens no carrinho e uma conta autenticada, abra `/checkout?orderScenario=declined` para simular uma recusa ou `/checkout?orderScenario=lost-response` para simular um timeout após a criação. No segundo cenário, recarregue a página enquanto o pagamento está pendente para recuperar o mesmo pedido. Ao testar um cupom, preserve o parâmetro `coupon` na URL. O acompanhamento do pedido nesta etapa usa consultas periódicas à API.

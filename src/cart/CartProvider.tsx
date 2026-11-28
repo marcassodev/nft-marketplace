@@ -61,15 +61,19 @@ function ScopedCart({ children, owner }: { children: ReactNode; owner: string | 
     return () => window.removeEventListener('storage', refresh)
   }, [owner])
 
-  async function update(change: (current: CartItem[]) => CartItem[] | string) {
+  async function update(change: (current: CartItem[]) => CartItem[] | string, orderId?: string) {
     if (!ready) return 'The cart is not ready yet.'
     try {
       const next = await updateCart(() => {
         const stored = readCart()
-        const next = change(owner === null ? stored.visitor : stored.accounts[owner] ?? [])
+        const current = owner === null ? stored.visitor : stored.accounts[owner] ?? []
+        const purchaseKey = orderId && JSON.stringify([owner, orderId])
+        if (purchaseKey && stored.appliedOrders.includes(purchaseKey)) return current
+        const next = change(current)
         if (typeof next === 'string') return next
         if (owner === null) stored.visitor = next
         else stored.accounts[owner] = next
+        if (purchaseKey) stored.appliedOrders.push(purchaseKey)
         writeCart(stored)
         return next
       })
@@ -118,7 +122,13 @@ function ScopedCart({ children, owner }: { children: ReactNode; owner: string | 
     items: ready ? items : [],
     add,
     setQuantity,
-    clear: () => update(() => []),
+    applyPurchase: (orderId, purchased) => {
+      const quantities = new Map(purchased.map((item) => [itemKey(item), item.quantity]))
+      return update((current) => current.flatMap((item) => {
+        const quantity = item.quantity - (quantities.get(itemKey(item)) ?? 0)
+        return quantity > 0 ? [{ ...item, quantity }] : []
+      }), orderId)
+    },
     remove,
     ready,
     retry,

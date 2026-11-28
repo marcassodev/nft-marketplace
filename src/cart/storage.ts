@@ -14,6 +14,7 @@ export interface CartItem {
 interface CartStorage {
   visitor: CartItem[]
   accounts: Record<string, CartItem[]>
+  appliedOrders: string[]
 }
 
 export function accountKey(id: string) {
@@ -38,7 +39,7 @@ function isCartItem(value: unknown): value is CartItem {
 }
 
 export function readCart(): CartStorage {
-  const empty: CartStorage = { visitor: [], accounts: {} }
+  const empty: CartStorage = { visitor: [], accounts: {}, appliedOrders: [] }
   const raw = localStorage.getItem(cartStorageKey)
   if (!raw) return empty
   try {
@@ -51,7 +52,8 @@ export function readCart(): CartStorage {
         if (key.startsWith('account:') && Array.isArray(items)) accounts[key] = items.filter(isCartItem)
       }
     }
-    return { visitor: Array.isArray(cart.visitor) ? cart.visitor.filter(isCartItem) : [], accounts }
+    const appliedOrders = Array.isArray(cart.appliedOrders) ? cart.appliedOrders.filter((id: unknown) => typeof id === 'string') : []
+    return { visitor: Array.isArray(cart.visitor) ? cart.visitor.filter(isCartItem) : [], accounts, appliedOrders }
   } catch {
     return empty
   }

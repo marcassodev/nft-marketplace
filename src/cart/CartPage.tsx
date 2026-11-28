@@ -66,7 +66,7 @@ export function CartPage() {
               setFeedback(await setQuantity(item, quantity) ?? '')
               setBusy(false)
             }} />
-            <strong className="price cart-total">{eth(new Decimal(item.price).times(item.quantity).toFixed())}</strong>
+            <strong className="price cart-total">{eth(quotedLine?.subtotal ?? new Decimal(price).times(item.quantity).toFixed())}</strong>
             <button type="button" className="plain accent cart-remove" aria-label={'Remover ' + item.name + ' ' + item.edition} onClick={() => remove(itemKey(item))}><Icon name="trash" /></button>
           </li>})}</ul>
         </div>
@@ -79,7 +79,7 @@ export function CartPage() {
             else setCoupon(next)
           }}>
             <label htmlFor="coupon">Código promocional</label>
-            <div><input id="coupon" placeholder="Digite o código promocional..." value={code} onChange={(event) => setCode(event.target.value)} /><button className="primary">Aplicar</button></div>
+            <div><input id="coupon" placeholder="Digite o código" value={code} onChange={(event) => setCode(event.target.value)} /><button className="primary">Aplicar</button></div>
           </form>
           {coupon && <button type="button" className="plain accent" onClick={() => { setCoupon(''); setCode('') }}>Remover cupom</button>}
           {couponError && <p role="alert">{couponError}</p>}

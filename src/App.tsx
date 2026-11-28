@@ -17,6 +17,7 @@ import { Checkout, Confirmation } from './kurio/Checkout'
 import { hasPreviewSession, PreviewProvider, usePreview } from './kurio/preview'
 import { authSearch } from './kurio/access'
 import { useFavorite } from './kurio/useFavorite'
+import type { OrderScenario } from './kurio/order-contract'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 0 } } })
 const rootRoute = createRootRoute({
@@ -31,8 +32,14 @@ function requireAccount({ location }: { location: { href: string } }) {
 }
 const checkoutRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/checkout', beforeLoad: requireAccount,
-  validateSearch: (raw: Record<string, unknown>) => ({ coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined }),
-  component: () => <Checkout coupon={checkoutRoute.useSearch().coupon} />,
+  validateSearch: (raw: Record<string, unknown>): { coupon?: string; orderScenario?: OrderScenario } => ({
+    coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined,
+    orderScenario: raw.orderScenario === 'lost-response' || raw.orderScenario === 'declined' ? raw.orderScenario : undefined,
+  }),
+  component: () => {
+    const { coupon, orderScenario } = checkoutRoute.useSearch()
+    return <Checkout coupon={coupon} scenario={orderScenario} />
+  },
 })
 const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', beforeLoad: requireAccount, component: Confirmation })
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', validateSearch: authSearch, component: () => <Auth key="login" register={false} next={loginRoute.useSearch().next} /> })

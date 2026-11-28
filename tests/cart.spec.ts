@@ -1,5 +1,22 @@
 import { expect, test } from '@playwright/test'
 
+test('cart controls stay inside their containers at tablet width', async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await page.goto('/nfts/orbit-1')
+  await page.getByRole('button', { name: 'Adicionar ao carrinho' }).click()
+  await expect(page.getByText('NFT adicionado ao carrinho.')).toBeVisible()
+  await page.goto('/cart')
+
+  const line = page.locator('li.cart-line').first()
+  const remove = line.getByRole('button', { name: /Remover/ })
+  await expect(remove).toBeVisible()
+  const lineBox = (await line.boundingBox())!
+  const removeBox = (await remove.boundingBox())!
+  expect(removeBox.x + removeBox.width).toBeLessThanOrEqual(lineBox.x + lineBox.width)
+  const coupon = page.getByRole('textbox', { name: 'Código promocional' })
+  expect((await coupon.boundingBox())?.width).toBeGreaterThan(160)
+})
+
 test('visitor cart keeps editions, quantities and totals across a refresh', async ({ page }) => {
   await page.goto('/nfts/orbit-2')
   const increase = page.getByRole('button', { name: 'Aumentar quantidade', exact: true })

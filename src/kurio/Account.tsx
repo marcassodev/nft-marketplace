@@ -12,6 +12,7 @@ export function Auth({ register, next }: { register: boolean; next?: string }) {
   const navigate = useNavigate()
   const { authenticate } = usePreview()
   const [visible, setVisible] = useState(false)
+  const [confirmVisible, setConfirmVisible] = useState(false)
   const [message, setMessage] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -47,13 +48,26 @@ export function Auth({ register, next }: { register: boolean; next?: string }) {
     <h1 className="auth-title">{register ? 'Criar perfil de colecionador' : 'Entrar'}</h1>
     <p className="auth-intro">{register ? 'Crie seu perfil de colecionador e conecte uma carteira quando quiser.' : 'Entre para gerenciar sua carteira, coleção e perfil de criador.'}</p>
     <form onSubmit={submit} className="auth-form">
-      {register && <input autoFocus aria-label="Nome de usuário" name="name" placeholder="Nome de usuário" autoComplete="username" required />}
-      <input autoFocus={!register} aria-label="E-mail" name="email" type="email" placeholder={register ? 'Digite seu e-mail' : 'contato@email.com'} autoComplete="email" required />
-      <div className="password">
-        <input aria-label="Senha" name="password" type={visible ? 'text' : 'password'} placeholder="Senha" autoComplete={register ? 'new-password' : 'current-password'} required minLength={6} />
-        <button type="button" className="plain" aria-label={visible ? 'Ocultar senha' : 'Exibir senha'} onClick={() => setVisible(!visible)}>{visible ? '◉' : '⊘'}</button>
+      {register && <label className="field">Nome de usuário
+        <input autoFocus name="name" autoComplete="username" required />
+      </label>}
+      <label className="field">E-mail
+        <input autoFocus={!register} name="email" type="email" placeholder="contato@email.com" autoComplete="email" required />
+      </label>
+      <div className="field">
+        <label htmlFor="auth-password">Senha</label>
+        <div className="password">
+          <input id="auth-password" name="password" type={visible ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'} required minLength={6} />
+          <button type="button" className="plain" aria-label={visible ? 'Ocultar senha' : 'Exibir senha'} onClick={() => setVisible(!visible)}>{visible ? '◉' : '⊘'}</button>
+        </div>
       </div>
-      {register ? <input aria-label="Confirmar senha" name="confirm" type={visible ? 'text' : 'password'} placeholder="Confirmar senha" autoComplete="new-password" required minLength={6} /> :
+      {register ? <div className="field">
+        <label htmlFor="auth-confirm">Confirmar senha</label>
+        <div className="password">
+          <input id="auth-confirm" name="confirm" type={confirmVisible ? 'text' : 'password'} autoComplete="new-password" required minLength={6} />
+          <button type="button" className="plain" aria-label={confirmVisible ? 'Ocultar confirmação de senha' : 'Exibir confirmação de senha'} onClick={() => setConfirmVisible(!confirmVisible)}>{confirmVisible ? '◉' : '⊘'}</button>
+        </div>
+      </div> :
         <button type="button" className="plain auth-help" onClick={() => setMessage('A recuperação de senha estará disponível com a integração de autenticação.')}>Esqueceu a senha?</button>}
       <button className="primary auth-submit" type="submit" disabled={pending}>{register ? <><span className="desktop-title">Criar conta</span><span className="mobile-title">Criar perfil</span></> : 'Entrar'}</button>
     </form>
@@ -87,7 +101,8 @@ export function Account({ view }: { view: typeof profileLinks[number][2] }) {
     <aside className="profile-nav">
       <h2>Meu perfil</h2>
       <nav aria-label="Meu perfil">
-        {profileLinks.map(([symbol, label, route]) => <Link key={route} to={route} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><span aria-hidden="true">{symbol}</span>{label}</Link>)}
+        {profileLinks.filter(([, , route]) => route === '/perfil' || route === '/carteiras' || route === '/favoritos').map(([symbol, label, route]) =>
+          <Link key={route} to={route} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><span aria-hidden="true">{symbol}</span>{label}</Link>)}
         {user ? <button className="plain" onClick={() => { signOut(); void navigate({ to: '/', search: parseCatalogSearch({}) }) }}>↪ Sair</button> :
           <Link to="/login"><Icon name="account" />Entrar</Link>}
       </nav>

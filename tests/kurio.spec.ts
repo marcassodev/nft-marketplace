@@ -1,5 +1,31 @@
 import { expect, test } from '@playwright/test'
 
+test('catalog sorting and the NFT gallery are usable at every viewport', async ({ page, viewport }) => {
+  await page.goto('/')
+  const sort = page.getByLabel('Ordenar por', { exact: true })
+  await expect(sort).toBeVisible()
+  await sort.selectOption({ label: 'Menor preço' })
+  await expect(page).toHaveURL(/sort=price-asc/)
+  if (viewport!.width <= 700) {
+    const links = page.getByRole('navigation', { name: 'Menu mobile' }).getByRole('link')
+    await expect(links).toHaveCount(5)
+    for (const link of await links.all()) expect((await link.boundingBox())?.height).toBeGreaterThanOrEqual(44)
+  }
+
+  await page.goto('/nfts/orbit-1')
+  const thumbnail = page.getByRole('button', { name: 'Vista 2' })
+  await thumbnail.click()
+  await expect(thumbnail).toHaveAttribute('aria-pressed', 'true')
+  const zoom = page.getByRole('button', { name: 'Ampliar imagem' })
+  await zoom.click()
+  await expect(page.getByRole('dialog', { name: 'Imagem ampliada' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(zoom).toBeFocused()
+  const reviews = page.getByRole('button', { name: 'Avaliações de colecionadores (19)', exact: true })
+  await reviews.click()
+  await expect(page.getByText('4.8 de 5', { exact: false })).toBeVisible()
+})
+
 test('Kurio routes connect registration, profile, wallets and favorites', async ({ page }) => {
   await page.goto('/register')
   const dialog = page.getByRole('main')
@@ -30,12 +56,19 @@ test('a wallet checkout clears the cart and retains its confirmation after reloa
   await page.getByLabel('E-mail').fill('galeria@example.test')
   await page.getByLabel('Senha', { exact: true }).fill('demo-test-123')
   await page.getByLabel('Confirmar senha').fill('demo-test-123')
+  await page.getByRole('button', { name: 'Exibir confirmação de senha' }).click()
+  await expect(page.getByLabel('Confirmar senha')).toHaveAttribute('type', 'text')
+  await expect(page.getByLabel('Senha', { exact: true })).toHaveAttribute('type', 'password')
   await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
   await expect(page).toHaveURL(/\/cart/)
   await page.getByRole('button', { name: /Aumentar quantidade/ }).click()
   await expect(page.getByLabel('quantidade de Emerald Ape #042', { exact: true })).toHaveText('2')
   await page.getByRole('link', { name: 'Conectar e finalizar' }).click()
   await expect(page).toHaveURL(/\/checkout/)
+  await expect(page.getByRole('heading', { name: 'Seus NFTs' })).toBeVisible()
+  await expect(page.getByText('Taxa de rede', { exact: true })).toBeVisible()
+  await expect(page.locator('.grand-total')).toBeVisible()
+  await expect(page.getByText('nova.kurio.eth')).toHaveCount(0)
   if ((viewport?.width ?? 0) > 700) {
     await page.getByLabel('Nome de exibição').fill('Galeria')
     await page.getByLabel('Nome de usuário').fill('galeria')
@@ -50,6 +83,8 @@ test('a wallet checkout clears the cart and retains its confirmation after reloa
   await expect(page.getByRole('heading', { name: 'Seus NFTs agora estão na sua carteira' })).toBeVisible()
   await page.reload()
   await expect(page.getByText('Transação simulada para demonstração da Kurio.')).toBeVisible()
+  await page.getByText('Ver no explorador simulado').click()
+  await expect(page.getByText('Transação concluída na demonstração')).toBeVisible()
   await page.goto('/cart')
   await expect(page.getByText('Seu carrinho está vazio.')).toBeVisible()
 })
