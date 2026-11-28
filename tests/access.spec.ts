@@ -1,0 +1,42 @@
+import { expect, test } from '@playwright/test'
+
+test('guest routes require an account and auth has its own page', async ({ page }) => {
+  for (const path of ['/checkout', '/favoritos', '/perfil', '/carteiras', '/confirmacao']) {
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/login\?next=/)
+    await expect(page.getByRole('heading', { name: 'Entrar', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: /Seja dono/i })).toHaveCount(0)
+  }
+})
+
+test('favorites belong to the signed-in account', async ({ page }) => {
+  await page.goto('/nfts/orbit-1')
+  await page.getByRole('button', { name: /Favoritar/ }).click()
+  await expect(page).toHaveURL(/\/login\?next=/)
+  await page.goto('/register')
+  await page.getByLabel('Nome de usuário').fill('Primeira')
+  await page.getByLabel('E-mail').fill('primeira@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('demo-pass-123')
+  await page.getByLabel('Confirmar senha').fill('demo-pass-123')
+  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
+  await expect(page).toHaveURL(/\/perfil/)
+  await page.goto('/nfts/orbit-1')
+  await page.getByRole('button', { name: /Favoritar/ }).click()
+  await page.goto('/favoritos')
+  await expect(page.getByRole('link', { name: /Emerald Ape #042/ })).toBeVisible()
+  await page.getByRole('button', { name: /Sair/ }).click()
+  await page.goto('/login')
+  await page.getByLabel('E-mail').fill('primeira@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('senha-incorreta')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText('E-mail ou senha inválidos.')
+  await page.goto('/register')
+  await page.getByLabel('Nome de usuário').fill('Segunda')
+  await page.getByLabel('E-mail').fill('segunda@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('demo-pass-456')
+  await page.getByLabel('Confirmar senha').fill('demo-pass-456')
+  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
+  await expect(page).toHaveURL(/\/perfil/)
+  await page.goto('/favoritos')
+  await expect(page.getByText('Você ainda não tem NFTs favoritos.')).toBeVisible()
+})

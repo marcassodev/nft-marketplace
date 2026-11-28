@@ -1,4 +1,4 @@
-﻿import { parseCatalogSearch } from '../catalog/contracts'
+import { parseCatalogSearch } from '../catalog/contracts'
 import { useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { CompactItems, Summary } from '../cart/CartPage'
@@ -24,6 +24,7 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
   const [otherWallet, setOtherWallet] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [message, setMessage] = useState('')
+  const receiptKey = 'kurio.receipt.' + user?.email
   const walletKey = 'kurio.wallet.' + (user?.email ?? 'guest')
   const defaults = JSON.parse(sessionStorage.getItem(walletKey) || '{}') as Record<string, string>
   const reserve = JSON.parse(sessionStorage.getItem(walletKey + '.secondary') || '{}') as Record<string, string>
@@ -54,10 +55,10 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
           items: items.map((item, index) => ({ ...item, price: fresh.items[index].unitPrice })),
           quote: fresh, provider, date: new Date().toISOString(),
         }
-        sessionStorage.setItem('kurio.receipt', JSON.stringify(receipt))
+        sessionStorage.setItem(receiptKey, JSON.stringify(receipt))
         const error = await clear()
         if (error) {
-          sessionStorage.removeItem('kurio.receipt')
+          sessionStorage.removeItem(receiptKey)
           setMessage(error)
           setProcessing(false)
           return
@@ -104,8 +105,9 @@ export function Checkout({ coupon = '' }: { coupon?: string }) {
 }
 
 export function Confirmation() {
+  const { user } = usePreview()
   let receipt: Receipt | null = null
-  try { receipt = JSON.parse(sessionStorage.getItem('kurio.receipt') || 'null') as Receipt | null } catch { /* See the empty state. */ }
+  try { receipt = JSON.parse(sessionStorage.getItem('kurio.receipt.' + user?.email) || 'null') as Receipt | null } catch { /* See the empty state. */ }
   if (!receipt?.quote) return <div className="empty"><h1>Confirmação</h1><p>Nenhuma compra para exibir.</p><Link className="primary" to="/" search={parseCatalogSearch({})}>Voltar ao mercado</Link></div>
 
   return <article className="receipt">

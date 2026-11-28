@@ -2,20 +2,21 @@ import { parseCatalogSearch } from '../catalog/contracts'
 import { useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Field, Icon, Modal } from './art'
+import { Field, Icon } from './art'
 import { NftCard } from './Catalog'
 import { usePreview } from './preview'
 import { useQueries } from '@tanstack/react-query'
 import { nftQuery } from '../catalog/queries'
 
-export function Auth({ register }: { register: boolean }) {
+export function Auth({ register, next }: { register: boolean; next?: string }) {
   const navigate = useNavigate()
-  const { signIn } = usePreview()
+  const { authenticate } = usePreview()
   const [visible, setVisible] = useState(false)
   const [message, setMessage] = useState('')
-  const close = () => void navigate({ to: '/', search: parseCatalogSearch({}) })
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
     if (register && data.get('password') !== data.get('confirm')) {
@@ -23,17 +24,27 @@ export function Auth({ register }: { register: boolean }) {
       return
     }
     const email = String(data.get('email')).trim().toLowerCase()
-    signIn({ name: String(data.get('name') || email.split('@')[0]), email })
-    void navigate({ to: '/perfil' })
+    setError('')
+    setPending(true)
+    const result = await authenticate({ email, password: String(data.get('password')), name: register ? String(data.get('name')).trim() : undefined })
+    setPending(false)
+    if (result) {
+      setError(result)
+      return
+    }
+    if (next) await navigate({ href: next, replace: true })
+    else await navigate({ to: '/perfil', replace: true })
   }
 
-  return <Modal className="auth-modal" close={close} label={register ? 'Criar conta' : 'Entrar'}>
+  return <main className="auth-page">
+    <Link className="auth-back" to="/" search={parseCatalogSearch({})}><Icon name="back" /> Voltar ao mercado</Link>
+    <section className="auth-panel">
     <p className="auth-brand">KURIO</p>
     <nav className="auth-tabs" aria-label="Conta">
-      <Link to="/login" activeProps={{ className: 'active' }}>Entrar</Link>
-      <Link to="/register" activeProps={{ className: 'active' }}>Criar conta</Link>
+      <Link to="/login" search={{ next }} activeProps={{ className: 'active' }}>Entrar</Link>
+      <Link to="/register" search={{ next }} activeProps={{ className: 'active' }}>Criar conta</Link>
     </nav>
-    <h1 className="auth-mobile-title">{register ? 'Criar perfil de colecionador' : 'Entrar'}</h1>
+    <h1 className="auth-title">{register ? 'Criar perfil de colecionador' : 'Entrar'}</h1>
     <p className="auth-intro">{register ? 'Crie seu perfil de colecionador e conecte uma carteira quando quiser.' : 'Entre para gerenciar sua carteira, coleção e perfil de criador.'}</p>
     <form onSubmit={submit} className="auth-form">
       {register && <input autoFocus aria-label="Nome de usuário" name="name" placeholder="Nome de usuário" autoComplete="username" required />}
@@ -44,16 +55,18 @@ export function Auth({ register }: { register: boolean }) {
       </div>
       {register ? <input aria-label="Confirmar senha" name="confirm" type={visible ? 'text' : 'password'} placeholder="Confirmar senha" autoComplete="new-password" required minLength={6} /> :
         <button type="button" className="plain auth-help" onClick={() => setMessage('A recuperação de senha estará disponível com a integração de autenticação.')}>Esqueceu a senha?</button>}
-      <button className="primary auth-submit" type="submit">{register ? <><span className="desktop-title">Criar conta</span><span className="mobile-title">Criar perfil</span></> : 'Entrar'}</button>
+      <button className="primary auth-submit" type="submit" disabled={pending}>{register ? <><span className="desktop-title">Criar conta</span><span className="mobile-title">Criar perfil</span></> : 'Entrar'}</button>
     </form>
     <div className="auth-divider">Ou continue com</div>
     <div className="auth-social">
       <button type="button" onClick={() => setMessage('O login com Google será habilitado pela integração de autenticação.')}><b className="google">G</b> Continuar com Google</button>
       <button type="button" onClick={() => setMessage('O login com Facebook será habilitado pela integração de autenticação.')}><b className="facebook">f</b> Continuar com Facebook</button>
     </div>
+    {error && <p className="auth-message" role="alert">{error}</p>}
     {message && <p className="auth-message" role="status">{message}</p>}
-    <p className="auth-switch">{register ? <>Já tem uma conta? <Link to="/login">Entre</Link></> : <>Novo na Kurio? <Link to="/register">Crie uma conta</Link></>}</p>
-  </Modal>
+    <p className="auth-switch">{register ? <>Já tem uma conta? <Link to="/login" search={{ next }}>Entre</Link></> : <>Novo na Kurio? <Link to="/register" search={{ next }}>Crie uma conta</Link></>}</p>
+    </section>
+  </main>
 }
 
 const profileLinks = [

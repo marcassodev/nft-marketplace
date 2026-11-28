@@ -1,15 +1,17 @@
-﻿# NFT Marketplace
+# NFT Marketplace
 
 A aplicação está em desenvolvimento. O catálogo e o detalhe consultam uma API REST simulada no navegador com MSW.
 
 ## Desenvolvimento
 
 ```sh
-npm ci
+npm ci --legacy-peer-deps
 npm run dev
 ```
 
 Os mocks ficam ativos por padrão no desenvolvimento. Configure `VITE_ENABLE_MOCKS=false` para desativá-los, ou `VITE_ENABLE_MOCKS=true` antes do build para gerar uma versão de demonstração com o worker. O host da demonstração precisa servir o arquivo `/mockServiceWorker.js` e direcionar acesso direto a rotas da aplicação para `index.html`.
+
+Compras, favoritos e páginas da conta exigem cadastro no protótipo. Use dados fictícios. A autenticação e o checkout são simulados, e o backend de produção deve autorizar cada operação protegida. A integração de sessão está descrita em `COORDENACAO.md`.
 
 ## Verificações
 
@@ -32,4 +34,8 @@ O Playwright inicia o Vite com os mocks, executa os testes em Chromium e grava o
 
 Preços em ETH são strings decimais. A busca, a coleção e a ordenação reiniciam a paginação. O cache do TanStack Query usa os parâmetros da URL como chave e considera as consultas recentes por 30 segundos. O Axios recebe o sinal de cancelamento da consulta. A interface oferece nova tentativa manual depois de falha.
 
-Os nomes e as artes do catálogo são provisórios até que os frames e assets do Figma estejam acessíveis.
+As artes em `public/kurio` foram geradas para o protótipo.
+
+## API de cotação
+
+`POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. O checkout consulta uma nova cotação antes de confirmar.
