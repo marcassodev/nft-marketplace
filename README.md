@@ -1,4 +1,4 @@
-# NFT Marketplace
+﻿# NFT Marketplace
 
 A aplicação está em desenvolvimento. O catálogo e o detalhe consultam uma API REST simulada no navegador com MSW.
 
@@ -151,6 +151,7 @@ O reset remove os dados Kurio persistidos na origem, inclusive contas criadas, a
 
 - Aplicação: https://nft-marketplace-six-ruddy-29.vercel.app
 - Repositório: https://github.com/marcassodev/nft-marketplace
+- [Roteiro para testar a demonstração](GUIA-DE-TESTES.md)
 
 A Vercel executa `npm run build:demo` e publica `dist/`. O modo `demo` ativa o MSW por meio de `.env.demo`. O rewrite de SPA permite abrir e recarregar rotas diretamente. O build de demonstração é estático, com REST e Socket.IO simulados no navegador. Os dados de teste persistem no armazenamento da origem.
 
