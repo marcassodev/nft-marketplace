@@ -24,12 +24,15 @@ O comando inicia um build de produção com MSW em loopback. Cada cenário usa u
 ```powershell
 node audit/lighthouse.mjs mobile
 node audit/lighthouse.mjs desktop
-node audit/lighthouse.mjs mobile checkout
+node audit/lighthouse.mjs mobile detalhe
 ```
 
-O perfil padrão é `mobile`. Sem nomes de cenários, são auditadas as quatro rotas. Os relatórios incluem desempenho, acessibilidade, boas práticas e SEO. O Lighthouse preserva o service worker, o carrinho e a sessão durante a navegação de auditoria. As medições são de laboratório com mocks e armazenamento previamente preparado. Compare execuções no mesmo ambiente e perfil, com a máquina ociosa.
+O perfil padrão é `mobile`. Sem argumentos de cenário, o Lighthouse faz três medições de início e três de detalhe no perfil escolhido. Cada medição inicia um Chromium novo e prepara a rota com MSW. Ao recarregar para medir, o Lighthouse mantém o service worker ativo. Compare os resultados no mesmo ambiente e perfil, com a máquina ociosa.
 
-Cada execução gera `audit/reports/lighthouse/<data>-<perfil>/` com um relatório HTML e um JSON por rota e um `summary.json` com as pontuações ou erros. O comando falha quando a auditoria tem erro ou quando a rota final é diferente da esperada. As pontuações são registradas sem impor limiares.
+Cada execução gera `audit/reports/lighthouse/<data>-<perfil>/` com seis pares HTML/JSON por perfil quando as duas rotas são selecionadas. Os arquivos seguem o padrão `inicio-1.html` e `inicio-1.json`, por exemplo. O `summary.json` registra as três amostras e as medianas por rota de LCP e TBT em milissegundos, CLS sem unidade e pontuações por categoria de 0 a 100.
+
+O comando termina com erro se uma medição falhar, se uma métrica estiver ausente ou se a rota final for diferente da esperada. O resumo registra as falhas e só calcula medianas quando as três amostras da rota são válidas. A auditoria não impõe limiares de pontuação.
+
 
 ## Playwright visual
 
