@@ -244,3 +244,48 @@ test('live catalog changes update checkout totals and block a sold-out edition',
   await expect(page.getByRole('alert')).toContainText('A quantidade disponível mudou')
   await expect(button).toBeDisabled()
 })
+
+test('private order events only reach their owner in a second tab', async ({ page, context }) => {
+  await openCheckout(page, '')
+  const other = await context.newPage()
+  await other.goto('/login')
+  await other.getByLabel('E-mail').fill('rui@example.test')
+  await other.getByLabel('Senha', { exact: true }).fill('Kurio-demo-2026')
+  await other.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(other).toHaveURL(/perfil/)
+
+  async function observe(tab: Page) {
+    const events: { name: string; resourceId: string; version: number }[] = []
+    await tab.exposeFunction('recordSocketEvent', (event: typeof events[number]) => events.push(event))
+    await tab.evaluate(async () => {
+      const path = '/tests/fixtures/socket-probe.ts'
+      const { connectProbe } = await import(path) as typeof import('./fixtures/socket-probe')
+      const socket = connectProbe(sessionStorage.getItem('kurio.session.token'))
+      const record = (window as unknown as { recordSocketEvent: (event: object) => void }).recordSocketEvent
+      socket.onAny((name, data) => {
+        if (name === 'order.updated' || name === 'nft.updated') record({ name, ...data })
+      })
+      await new Promise<void>((resolve) => socket.once('stream.ready', resolve))
+    })
+    return events
+  }
+
+  const [ownerEvents, otherEvents] = await Promise.all([observe(page), observe(other)])
+  const posted = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/orders'))
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  const key = (await posted).headers()['idempotency-key']
+  await expect(page).toHaveURL(/confirmacao/)
+  await expect.poll(() => ownerEvents.some((event) =>
+    event.name === 'order.updated' && event.resourceId === key && event.version === 2)).toBe(true)
+  // A later public event acts as a barrier on both live streams.
+  await other.evaluate(() => fetch('/api/mock/realtime/nfts/orbit-2/standard', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ price: '2.25', available: 4 }),
+  }))
+  await expect.poll(() => otherEvents.some((event) => event.name === 'nft.updated' && event.resourceId === 'orbit-2')).toBe(true)
+  expect(otherEvents.filter((event) => event.name === 'order.updated')).toEqual([])
+  const status = await other.evaluate(async (key) => (await fetch('/api/orders/' + key, {
+    headers: { Authorization: 'Bearer ' + sessionStorage.getItem('kurio.session.token') },
+  })).status, key)
+  expect(status).toBe(404)
+})

@@ -1,4 +1,4 @@
-﻿/* eslint-disable react-refresh/only-export-components */
+/* eslint-disable react-refresh/only-export-components */
 import axios from 'axios'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -50,7 +50,7 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     previousOwner.current = user?.email
     if (!owner || owner === user?.email) return
     client.removeQueries({ predicate: ({ queryKey }) =>
-      ['order', 'cart-quote', 'cart', 'favorites'].includes(String(queryKey[0])) && queryKey[1] === owner })
+      ['order', 'cart-quote', 'cart', 'favorites', 'profile', 'wallets'].includes(String(queryKey[0])) && queryKey[1] === owner })
   }, [client, user?.email])
 
   useEffect(() => {

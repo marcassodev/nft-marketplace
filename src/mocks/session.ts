@@ -91,6 +91,29 @@ export const sessionHandlers = [
     }
     return startSession(request, account, 200)
   }),
+  http.patch('/api/profile/password', async ({ request }) => {
+    const body = await request.json().catch(() => null) as { current?: unknown; next?: unknown } | null
+    const user = getSessionUser(request)
+    if (!user) return error('SESSION_EXPIRED', 401)
+    const { current, next } = body ?? {}
+    if (typeof current !== 'string' || !current || current.length > 128 ||
+      typeof next !== 'string' || next.length < 6 || next.length > 128 || next === current) {
+      return error('INVALID_PASSWORD', 400)
+    }
+    const change = async () => {
+      const account = getAccount(user.email)
+      if (!account || await passwordVerifier(current, account.salt) !== account.verifier) {
+        return error('PASSWORD_MISMATCH', 422)
+      }
+      const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)))
+      const verifier = await passwordVerifier(next, salt)
+      if (getSessionUser(request)?.email !== user.email) return error('SESSION_EXPIRED', 401)
+      if (getAccount(user.email)?.verifier !== account.verifier) return error('PASSWORD_MISMATCH', 422)
+      localStorage.setItem(accountKey(user.email), JSON.stringify({ ...account, salt, verifier }))
+      return new HttpResponse(null, { status: 204 })
+    }
+    return navigator.locks ? navigator.locks.request(accountKey(user.email), change) : change()
+  }),
   http.post('/api/session/logout', ({ request }) => endSession(request)),
   http.post('/api/session/expire', ({ request }) => {
     const token = getToken(request)

@@ -5,8 +5,12 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { Field, Icon } from './art'
 import { NftCard } from './Catalog'
 import { usePreview } from './preview'
-import { useQueries } from '@tanstack/react-query'
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { nftQuery } from '../catalog/queries'
+import { accountError, changePassword, profileQuery, saveProfile, saveWallet, walletsQuery } from './account-api'
+import { avatarMaxBytes, avatarTypes } from './account-contract'
+import type { CollectorProfile, SavedWallet, WalletSlot } from './account-contract'
+import { sessionTokens } from './session'
 
 export function Auth({ register, next }: { register: boolean; next?: string }) {
   const navigate = useNavigate()
@@ -127,58 +131,116 @@ export function Account({ view }: { view: typeof profileLinks[number][2] }) {
   </div>
 }
 
-function loadForm(key: string): Record<string, string> {
-  try { return JSON.parse(sessionStorage.getItem(key) || '{}') as Record<string, string> } catch { return {} }
+function formFields(form: HTMLFormElement) {
+  return Object.fromEntries(Array.from(new FormData(form), ([name, value]) => [name, String(value)]))
 }
 
-function storeForm(event: FormEvent<HTMLFormElement>, key: string) {
-  event.preventDefault()
-  const fields = Array.from(new FormData(event.currentTarget).entries()).flatMap(([name, value]) =>
-    typeof value === 'string' && !name.startsWith('password') ? [[name, value]] : [])
-  sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(fields)))
+function AccountLoading({ error, retry }: { error: boolean; retry: () => void }) {
+  return error ? <div role="alert"><p>Não foi possível carregar os dados da conta.</p>
+    <button type="button" onClick={retry}>Tentar novamente</button></div> :
+    <p role="status">Carregando dados da conta…</p>
 }
 
 function Profile() {
   const { user } = usePreview()
-  const key = 'kurio.profile.' + (user?.email ?? 'guest')
-  const values = loadForm(key)
-  const [avatar, setAvatar] = useState<string>()
-  const [message, setMessage] = useState('')
+  const query = useQuery(profileQuery(user?.email))
   return <section className="profile-content">
     <h1>Perfil do colecionador</h1>
-    <form key={key} onSubmit={(event) => {
-      storeForm(event, key)
-      const data = new FormData(event.currentTarget)
-      setMessage(data.get('password-new') ? 'Perfil salvo. A alteração de senha depende da integração de autenticação.' : 'Perfil salvo.')
+    {query.data ? <ProfileForm values={query.data} owner={user?.email} /> :
+      <AccountLoading error={query.isError} retry={() => void query.refetch()} />}
+  </section>
+}
+
+function ProfileForm({ values, owner }: { values: CollectorProfile; owner?: string }) {
+  const client = useQueryClient()
+  const [avatar, setAvatar] = useState<string | null>(values.avatar)
+  const [readingAvatar, setReadingAvatar] = useState(false)
+  const [avatarError, setAvatarError] = useState('')
+  const update = useMutation({
+    mutationFn: ({ profile, token }: { profile: CollectorProfile; token: string | null }) => saveProfile(profile, token),
+    onSuccess: (profile, { token }) => {
+      if (sessionTokens.get() === token) client.setQueryData(profileQuery(owner, token).queryKey, profile)
+    },
+  })
+
+  return <>
+    <form onSubmit={(event) => {
+      event.preventDefault()
+      const { display, username, email, ens, alias } = formFields(event.currentTarget)
+      update.mutate({ profile: { display, username, email, ens, alias, avatar }, token: sessionTokens.get() })
     }}>
       <div className="field-grid">
-        <Field label="Nome de exibição" name="display" defaultValue={values.display ?? user?.name} required />
-        <Field label="Nome de usuário" name="username" defaultValue={values.username ?? user?.name} required />
-        <Field label="E-mail" name="email" type="email" defaultValue={values.email ?? user?.email} required />
+        <Field label="Nome de exibição" name="display" defaultValue={values.display} required />
+        <Field label="Nome de usuário" name="username" defaultValue={values.username} required />
+        <Field label="E-mail" name="email" type="email" defaultValue={values.email} required />
         <Field label="Nome ENS" name="ens" defaultValue={values.ens} placeholder=".eth" />
         <Field label="Apelido da carteira" name="alias" defaultValue={values.alias} />
         <div className="avatar-field"><p>Avatar</p><div>
           <span className="round">{avatar ? <img src={avatar} alt="Avatar escolhido" /> : '☻'}</span>
-          <label className="primary">Alterar<input className="sr-only" type="file" accept="image/*" onChange={(event) => {
-            const file = event.target.files?.[0]
-            if (!file) return
-            const reader = new FileReader()
-            reader.onload = () => setAvatar(String(reader.result))
-            reader.readAsDataURL(file)
-          }} /></label>
-          <button className="plain" type="button" onClick={() => setAvatar(undefined)}>Remover</button>
+          <label className="primary">Alterar<input className="sr-only" aria-label="Alterar avatar" type="file"
+            accept={avatarTypes.join(',')} disabled={readingAvatar || update.isPending} onChange={(event) => {
+              const file = event.target.files?.[0]
+              event.target.value = ''
+              if (!file) return
+              if (!avatarTypes.includes(file.type) || file.size > avatarMaxBytes) {
+                setAvatarError('Escolha uma imagem PNG, JPEG, WebP ou GIF de até 512 KB.')
+                return
+              }
+              setAvatarError('')
+              setReadingAvatar(true)
+              const reader = new FileReader()
+              reader.onload = () => setAvatar(String(reader.result))
+              reader.onerror = () => setAvatarError('Não foi possível ler a imagem.')
+              reader.onloadend = () => setReadingAvatar(false)
+              reader.readAsDataURL(file)
+            }} /></label>
+          <button className="plain" type="button" disabled={readingAvatar || update.isPending}
+            onClick={() => { setAvatar(null); setAvatarError('') }}>Remover</button>
         </div></div>
       </div>
-      <div className="password-fields">
-        <h2>Alterar senha</h2>
-        <Field label="Senha atual" name="password-current" type="password" />
-        <Field label="Nova senha" name="password-new" type="password" />
-        <Field label="Confirmar nova senha" name="password-confirm" type="password" />
-      </div>
-      <button className="primary" type="submit">Salvar</button>
-      {message && <p role="status">{message}</p>}
+      <button className="primary" type="submit" disabled={readingAvatar || update.isPending}>Salvar</button>
+      {avatarError && <p role="alert">{avatarError}</p>}
+      {update.isError && <p role="alert">{accountError(update.error)}</p>}
+      {update.isSuccess && <p role="status">Perfil salvo.</p>}
     </form>
-  </section>
+    <PasswordForm />
+  </>
+}
+
+function PasswordForm() {
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean }>()
+  const update = useMutation({
+    gcTime: 0,
+    mutationFn: ({ current, next }: { current: string; next: string }) => changePassword(current, next, sessionTokens.get()),
+  })
+  return <form className="password-fields" onSubmit={async (event) => {
+    event.preventDefault()
+    const form = event.currentTarget
+    const values = formFields(form)
+    const current = values['password-current']
+    const next = values['password-new']
+    if (next !== values['password-confirm']) {
+      setFeedback({ error: true, text: 'As novas senhas precisam ser iguais.' })
+      return
+    }
+    setFeedback(undefined)
+    try {
+      await update.mutateAsync({ current, next })
+      form.reset()
+      setFeedback({ text: 'Senha alterada.' })
+    } catch (error) {
+      setFeedback({ error: true, text: accountError(error) })
+    } finally {
+      update.reset()
+    }
+  }}>
+    <h2>Alterar senha</h2>
+    <Field label="Senha atual" name="password-current" type="password" required />
+    <Field label="Nova senha" name="password-new" type="password" required />
+    <Field label="Confirmar nova senha" name="password-confirm" type="password" required />
+    <button type="submit" className="primary" disabled={update.isPending}>Salvar senha</button>
+    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+  </form>
 }
 
 export function WalletFields({ values = {}, checkout = false }: { values?: Record<string, string>; checkout?: boolean }) {
@@ -207,27 +269,46 @@ export function WalletFields({ values = {}, checkout = false }: { values?: Recor
 
 function Wallets() {
   const { user } = usePreview()
-  const key = 'kurio.wallet.' + (user?.email ?? 'guest')
-  const values = loadForm(key)
-  const [secondary, setSecondary] = useState(false)
-  const [message, setMessage] = useState('')
+  const query = useQuery(walletsQuery(user?.email))
+  const [editingSecondary, setEditingSecondary] = useState(false)
+
   return <section className="profile-content">
-    <header className="heading-row"><h1>Carteira principal</h1><button className="plain accent" type="button" form="wallet-form" onClick={() => document.querySelector<HTMLInputElement>('#wallet-form input')?.focus()}>Adicionar</button></header>
+    <h1>Carteira principal</h1>
     <p className="muted">Estas carteiras ficam disponíveis no pagamento e para receber NFTs comprados.</p>
-    <form id="wallet-form" onSubmit={(event) => { storeForm(event, key); setMessage('Carteira salva.') }}>
-      <WalletFields values={{ ...values, email: values.email ?? user?.email }} />
-      <button type="submit" className="primary">Salvar carteira</button>
-      {message && <p role="status">{message}</p>}
-    </form>
-    <div className="heading-row secondary-wallet">
-      <h2>Carteira secundária</h2>
-      <button type="button" className="plain accent" onClick={() => setSecondary(!secondary)}>{secondary ? 'Fechar' : 'Adicionar'}</button>
-    </div>
-    {secondary ? <form onSubmit={(event) => { storeForm(event, key + '.secondary'); setSecondary(false); setMessage('Carteira secundária salva.') }}>
-      <WalletFields values={loadForm(key + '.secondary')} />
-      <button className="primary">Salvar carteira secundária</button>
-    </form> : <p className="muted">{loadForm(key + '.secondary').address || 'Você ainda não adicionou uma carteira secundária.'}</p>}
+    {query.data ? <>
+      <WalletForm slot="primary" owner={user?.email} values={query.data.primary} />
+      <div className="heading-row secondary-wallet">
+        <h2>Carteira secundária</h2>
+        <button type="button" className="plain accent" aria-expanded={editingSecondary}
+          onClick={() => setEditingSecondary(!editingSecondary)}>
+          {editingSecondary ? 'Fechar' : query.data.secondary ? 'Editar' : 'Adicionar'}
+        </button>
+      </div>
+      {editingSecondary ? <WalletForm slot="secondary" owner={user?.email} values={query.data.secondary} /> :
+        <p className="muted">{query.data.secondary?.address ?? 'Você ainda não adicionou uma carteira secundária.'}</p>}
+    </> : <AccountLoading error={query.isError} retry={() => void query.refetch()} />}
   </section>
+}
+
+function WalletForm({ slot, owner, values }: { slot: WalletSlot; owner?: string; values: SavedWallet | null }) {
+  const client = useQueryClient()
+  const update = useMutation({
+    mutationFn: ({ fields, token }: { fields: Record<string, string>; token: string | null }) => saveWallet(slot, fields, token),
+    onSuccess: (wallets, { token }) => {
+      if (sessionTokens.get() === token) client.setQueryData(walletsQuery(owner, token).queryKey, wallets)
+    },
+  })
+  return <form onSubmit={(event) => {
+    event.preventDefault()
+    update.mutate({ fields: formFields(event.currentTarget), token: sessionTokens.get() })
+  }}>
+    <WalletFields values={{ ...values, email: values?.email ?? owner ?? '' }} />
+    <button type="submit" className="primary" disabled={update.isPending}>
+      {slot === 'primary' ? 'Salvar carteira' : 'Salvar carteira secundária'}
+    </button>
+    {update.isError && <p role="alert">{accountError(update.error)}</p>}
+    {update.isSuccess && <p role="status">{slot === 'primary' ? 'Carteira salva.' : 'Carteira secundária salva.'}</p>}
+  </form>
 }
 
 function Favorites() {

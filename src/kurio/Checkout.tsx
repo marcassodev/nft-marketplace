@@ -1,4 +1,4 @@
-import { parseCatalogSearch } from '../catalog/contracts'
+﻿import { parseCatalogSearch } from '../catalog/contracts'
 import { useEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import axios from 'axios'
@@ -20,25 +20,36 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group'
 import { isWalletAddress, isWalletSelection, validateCollector, walletNetworks, walletProviders } from './checkout-contract'
 import type { CollectorDetails, WalletConnection, WalletProvider } from './checkout-contract'
 
-function readFields(key: string): Record<string, string> {
-  try { return JSON.parse(sessionStorage.getItem(key) || '{}') ?? {} }
-  catch { return {} }
-}
+import { profileQuery, walletsQuery } from './account-api'
+import type { CollectorProfile, SavedWallets } from './account-contract'
 
 const collectorFields = [
   ['display', 'Nome de exibição'], ['alias', 'Nome de usuário'], ['profile', 'Nome do perfil'], ['email', 'E-mail'],
 ] as const
 type FieldErrors = Partial<Record<keyof CollectorDetails | 'address' | 'network', string>>
 
-export function Checkout({ coupon = '', scenario, walletScenario }: { coupon?: string; scenario?: OrderScenario; walletScenario?: 'declined' }) {
+interface CheckoutProps { coupon?: string; scenario?: OrderScenario; walletScenario?: 'declined' }
+
+export function Checkout(props: CheckoutProps) {
+  const { user } = usePreview()
+  const wallets = useQuery(walletsQuery(user?.email))
+  const profile = useQuery(profileQuery(user?.email))
+  if (wallets.isError || profile.isError) return <div role="alert">
+    <p>Não foi possível carregar os dados para pagamento.</p>
+    <button type="button" onClick={() => { void wallets.refetch(); void profile.refetch() }}>Tentar novamente</button>
+  </div>
+  if (!wallets.data || !profile.data) return <p role="status">Carregando dados para pagamento…</p>
+  return <CheckoutForm key={user?.email} {...props} wallets={wallets.data} profile={profile.data} />
+}
+
+function CheckoutForm({ coupon = '', scenario, walletScenario, wallets, profile }:
+  CheckoutProps & { wallets: SavedWallets; profile: CollectorProfile }) {
   const { items, applyPurchase, ready } = useCart()
   const { user } = usePreview()
   const { connected } = useRealtime()
   const navigate = useNavigate()
-  const walletKey = 'kurio.wallet.' + (user?.email ?? 'guest')
-  const defaults = readFields(walletKey)
-  const reserve = readFields(walletKey + '.secondary')
-  const profile = readFields('kurio.profile.' + (user?.email ?? 'guest'))
+  const defaults: Partial<NonNullable<SavedWallets['primary']>> = wallets.primary ?? {}
+  const reserve: Partial<NonNullable<SavedWallets['secondary']>> = wallets.secondary ?? {}
   const [provider, setProvider] = useState<WalletProvider>(() =>
     walletProviders.find((value) => value === defaults.wallet) ?? 'Coinbase Wallet')
   const [network, setNetwork] = useState(defaults.network ?? '')
@@ -224,7 +235,7 @@ export function Checkout({ coupon = '', scenario, walletScenario }: { coupon?: s
           {collectorFields.map(([name, label]) => <label className="field" key={name}>
             {label}<input {...inputProps(name)} aria-label={label} type={name === 'email' ? 'email' : 'text'} required
               defaultValue={name === 'email' ? profile.email ?? defaults.email ?? user?.email :
-                (name === 'alias' ? profile.username : profile[name]) ?? defaults[name] ?? user?.name} />
+                (name === 'alias' ? profile.username : name === 'display' ? profile.display : undefined) ?? defaults[name] ?? user?.name} />
             {fieldError(name)}
           </label>)}
           <label className="field">Rede<select {...inputProps('network')} aria-label="Rede" required value={network} onChange={(event) => {
@@ -255,7 +266,7 @@ export function Checkout({ coupon = '', scenario, walletScenario }: { coupon?: s
                 const savedProvider = walletProviders.find((option) => option === wallet)
                 if (savedProvider) setProvider(savedProvider)
                 setNetwork(network ?? '')
-                setAddress(address)
+                setAddress(address ?? '')
                 setFieldErrors((current) => ({ ...current, network: undefined, address: undefined }))
                 setWalletFeedback(undefined)
               }} />

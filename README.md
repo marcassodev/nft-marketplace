@@ -108,3 +108,41 @@ await fetch('/api/mock/realtime/resume', { method: 'POST' })
 ```
 
 Use `available: 0` para simular uma edição esgotada. `replay: true` entrega um evento duplicado e outro antigo após o atual. Um novo contexto de navegador restaura as fixtures do cenário. O transporte e a reconciliação estão documentados em [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## API do colecionador
+
+Todas as rotas abaixo exigem o token da sessão. Os dados persistem por conta no armazenamento do mock. O e-mail do perfil é o contato usado no checkout. O e-mail de login continua sendo o do cadastro.
+
+| Rota | Contrato |
+| --- | --- |
+| `GET /api/profile` | Retorna nome de exibição, nome de usuário, e-mail de contato, ENS, apelido e avatar. |
+| `PATCH /api/profile` | Salva os mesmos campos. O avatar aceita PNG, JPEG, WebP ou GIF de até 512 KB como data URL, ou `null` para remoção. Responde 400 para dados inválidos. |
+| `PATCH /api/profile/password` | Recebe `{ current, next }` e retorna 204. Responde 400 para senha nova inválida e 422 se a senha atual estiver incorreta. |
+| `GET /api/wallets` | Retorna `{ primary, secondary }`, com `null` para a posição ainda vazia. |
+| `PUT /api/wallets/:slot` | Cria ou edita a carteira `primary` ou `secondary` e devolve a lista atualizada. Responde 400 para campos inválidos, 404 para posição inexistente e 409 se a outra carteira já usa o endereço na mesma rede. |
+
+As carteiras salvas aparecem no checkout. Escolher uma delas preenche endereço, rede e provedor. A conexão simulada segue como uma etapa própria.
+
+## Controle de rede e reset dos mocks
+
+A configuração de rede pertence à aba e se aplica à rota REST indicada. As rotas de controle continuam disponíveis durante uma falha. Os modos são `slow` (1,2 s adicionais), `offline` (falha de rede), `timeout` (6,5 s, acima do limite de 5 s do Axios), `bad-request` (400) e `unavailable` (503).
+
+```js
+await fetch('/api/mock/network', {
+  method: 'PUT',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ mode: 'slow', path: '/api/nfts' }),
+})
+location.reload()
+```
+
+Use `await fetch('/api/mock/network', { method: 'DELETE' })` para retomar a rede e clique em **Tentar novamente** na tela. Para observar cancelamento de busca, digite um caractere no catálogo e troque rapidamente por um termo completo. A consulta de um caractere tem atraso adicional.
+
+Para restaurar as fixtures, feche outras abas da demonstração e execute na aba atual:
+
+```js
+await fetch('/api/mock/reset', { method: 'POST' })
+location.assign('/')
+```
+
+O reset remove os dados Kurio persistidos na origem, inclusive contas criadas, alterações nos perfis, carteiras, carrinhos, favoritos, pedidos e ajustes de catálogo. As contas fictícias padrão voltam ao estado inicial. O recarregamento limpa a sessão e o cache em memória da interface.

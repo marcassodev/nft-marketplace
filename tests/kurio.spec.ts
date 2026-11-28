@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+﻿import { expect, test } from '@playwright/test'
 
 test('catalog sorting and the NFT gallery are usable at every viewport', async ({ page, viewport }) => {
   await page.goto('/')
@@ -43,6 +43,7 @@ test('Kurio routes connect registration, profile, wallets and favorites', async 
   await expect(page.getByRole('heading', { name: 'Perfil do colecionador' })).toBeVisible()
   await page.getByLabel('Apelido da carteira').fill('Minha carteira')
   await page.getByRole('button', { name: 'Salvar', exact: true }).click()
+  await expect(page.getByText('Perfil salvo.')).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('Apelido da carteira')).toHaveValue('Minha carteira')
   await page.getByRole('navigation', { name: 'Meu perfil' }).getByRole('link', { name: 'Carteiras' }).click()

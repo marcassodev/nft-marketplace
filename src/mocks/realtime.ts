@@ -1,4 +1,4 @@
-import { http, HttpResponse, ws } from 'msw'
+﻿import { http, HttpResponse, ws } from 'msw'
 import { toSocketIo } from '@mswjs/socket.io-binding'
 import { realtimePath } from '../realtime/contracts'
 import { fixtures } from './catalog'
@@ -11,6 +11,11 @@ socketUrl.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
 const stream = ws.link(socketUrl.href)
 const connections = new Set<{ close: () => void; acknowledge: () => void }>()
 let paused = false
+
+export function resetMockRealtime() {
+  paused = false
+  for (const connection of connections) connection.close()
+}
 
 export const realtimeHandlers = [
   stream.addEventListener('connection', (connection) => {

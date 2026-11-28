@@ -1,4 +1,4 @@
-# Arquitetura do marketplace
+﻿# Arquitetura do marketplace
 
 ## Socket.IO e MSW
 
@@ -29,6 +29,12 @@ MSW preserva os dados de demonstração já existentes no armazenamento local, c
 
 A alteração de favorito cancela a consulta em andamento, atualiza o cache imediatamente e restaura a lista anterior se a API falhar. Ao concluir a mutação, o cliente reconcilia a lista com a API. O token da operação protege o cache contra respostas da sessão anterior. Logout e expiração removem o cache de carrinho e favoritos da conta anterior. Consultas podem ser repetidas manualmente. As mutações usam a política padrão sem retry automático.
 
-## Verificação pendente
+## Cenários e testes de integração
 
-Na rodada geral de E2E, conectar duas contas em abas separadas, confirmar um pedido em uma delas e observar as mensagens Socket.IO em ambas. O evento `order.updated` deve chegar somente à conta dona do pedido.
+Os controles de rede do MSW são configurados por aba com um caminho REST exato. O modo lento deixa a chamada seguir para o handler normal depois do atraso. Os modos de falha encerram a chamada antes de qualquer mutation. O reset remove o armazenamento da demonstração e reinicia o transporte de mock na aba. O recarregamento limpa o estado do cliente.
+
+O Playwright abre duas abas na mesma origem com contas diferentes e usa clientes Socket.IO para registrar os eventos efetivamente recebidos. O teste confirma que uma segunda conta recebe o evento público de catálogo e não recebe o evento privado da compra. A consulta REST do mesmo pedido nessa segunda conta retorna 404.
+
+## Perfil, senha e carteiras
+
+Perfil e carteiras usam endpoints REST autenticados e chaves de cache que incluem a conta e o token. O logout e a troca de conta removem essas consultas do cache anterior. O checkout carrega os dois recursos antes de montar o formulário. O avatar fica nos dados simulados do perfil, com limite de 512 KB. Alterar a senha verifica o valor atual e substitui seu verificador PBKDF2 e salt na mesma conta. O e-mail de contato pode mudar independentemente da identificação de login.

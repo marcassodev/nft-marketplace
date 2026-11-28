@@ -8,4 +8,8 @@ import { walletHandlers } from './wallet'
 import { cartHandlers } from './cart'
 import { favoriteHandlers } from './favorites'
 
-export const worker = setupWorker(...handlers, ...quoteHandlers, ...orderHandlers, ...sessionHandlers, ...realtimeHandlers, ...walletHandlers, ...cartHandlers, ...favoriteHandlers)
+import { accountHandlers } from './account'
+
+import { controlHandlers } from './control'
+
+export const worker = setupWorker(...controlHandlers, ...handlers, ...quoteHandlers, ...orderHandlers, ...sessionHandlers, ...realtimeHandlers, ...walletHandlers, ...cartHandlers, ...favoriteHandlers, ...accountHandlers)
