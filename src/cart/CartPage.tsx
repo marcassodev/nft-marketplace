@@ -12,6 +12,7 @@ import { useCartQuote } from './useCartQuote'
 import { NftCard } from '../kurio/Catalog'
 import { catalogQuery } from '../catalog/queries'
 import { parseCatalogSearch } from '../catalog/contracts'
+import { usePreview } from '../kurio/preview'
 
 export function Summary({ quote }: { quote: CartQuote }) {
   return <dl className="summary-totals" aria-live="polite">
@@ -33,10 +34,11 @@ export function CompactItems({ items }: { items: CartItem[] }) {
 
 export function CartPage() {
   const { items, remove, setQuantity, error, ready, retry } = useCart()
+  const { user } = usePreview()
   const [feedback, setFeedback] = useState('')
   const [code, setCode] = useState('')
   const [coupon, setCoupon] = useState('')
-  const { current: quotation, couponError } = useCartQuote(items, coupon)
+  const { current: quotation, couponError, marketChanged, stockConflict } = useCartQuote(items, coupon, user?.email)
   const quote = quotation.isError ? undefined : quotation.data
   const [busy, setBusy] = useState(false)
   const suggested = useQuery(catalogQuery(parseCatalogSearch({})))
@@ -46,6 +48,7 @@ export function CartPage() {
     <div className="page-heading"><Link to="/" search={parseCatalogSearch({})} className="round mobile-title" aria-label="Voltar ao mercado"><Icon name="back" /></Link><h1>Carrinho de NFTs</h1></div>
     {error && <p role="alert">{error}</p>}
     {feedback && <p role="status">{feedback}</p>}
+    {marketChanged && <p role="status">Preço ou disponibilidade mudou. Revise os valores do carrinho.</p>}
     {!ready ? (error ? <button onClick={retry}>Tentar novamente</button> : <p role="status">Carregando carrinho…</p>) :
       items.length === 0 ? <div className="empty"><p>Seu carrinho está vazio.</p><Link className="primary" to="/" search={parseCatalogSearch({})}>Explorar NFTs</Link></div> :
       <div className="cart-layout">
@@ -84,7 +87,7 @@ export function CartPage() {
           {coupon && <button type="button" className="plain accent" onClick={() => { setCoupon(''); setCode('') }}>Remover cupom</button>}
           {couponError && <p role="alert">{couponError}</p>}
           {quotation.isPending && <div role="status"><span className="sr-only">Calculando cotação…</span><div className="skeleton h-24" aria-hidden="true" /></div>}
-          {quotation.isError && <div role="alert"><p>Não foi possível cotar o carrinho.</p><button onClick={() => void quotation.refetch()}>Tentar novamente</button></div>}
+          {quotation.isError && <div role="alert"><p>{stockConflict ? 'A quantidade disponível mudou. Ajuste ou remova os itens afetados.' : 'Não foi possível cotar o carrinho.'}</p><button onClick={() => void quotation.refetch()}>Tentar novamente</button></div>}
           {quote && <Summary quote={quote} />}
           {quote && !quotation.isFetching && <Link className="primary full" to="/checkout" search={{ coupon: quote.coupon ?? undefined }}>Conectar e finalizar</Link>}
           <Link className="accent continue full" to="/" search={parseCatalogSearch({})}>Continuar explorando</Link>

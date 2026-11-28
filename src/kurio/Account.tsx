@@ -96,6 +96,8 @@ const profileLinks = [
 export function Account({ view }: { view: typeof profileLinks[number][2] }) {
   const { signOut, user } = usePreview()
   const navigate = useNavigate()
+  const [logoutError, setLogoutError] = useState('')
+  const [leaving, setLeaving] = useState(false)
 
   return <div className="account-layout">
     <aside className="profile-nav">
@@ -103,9 +105,19 @@ export function Account({ view }: { view: typeof profileLinks[number][2] }) {
       <nav aria-label="Meu perfil">
         {profileLinks.filter(([, , route]) => route === '/perfil' || route === '/carteiras' || route === '/favoritos').map(([symbol, label, route]) =>
           <Link key={route} to={route} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><span aria-hidden="true">{symbol}</span>{label}</Link>)}
-        {user ? <button className="plain" onClick={() => { signOut(); void navigate({ to: '/', search: parseCatalogSearch({}) }) }}>↪ Sair</button> :
+        {user ? <button className="plain" disabled={leaving} onClick={async () => {
+          setLeaving(true)
+          const error = await signOut()
+          if (error) {
+            setLogoutError(error)
+            setLeaving(false)
+          } else {
+            await navigate({ to: '/', search: parseCatalogSearch({}), replace: true })
+          }
+        }}>↪ Sair</button> :
           <Link to="/login"><Icon name="account" />Entrar</Link>}
       </nav>
+      {logoutError && <p role="alert">{logoutError}</p>}
     </aside>
     {view === '/perfil' ? <Profile key={user?.email} /> :
       view === '/carteiras' ? <Wallets key={user?.email} /> :

@@ -5,21 +5,50 @@ import { fixtures } from './catalog'
 import { buildQuote } from './quotes'
 import { currentOrder, orderKey } from './order-store'
 import type { StoredOrder } from './order-store'
+import { getSessionUser } from './session'
+import { publish } from './stream-bus'
+import { updateCatalogRevision } from './catalog-overrides'
 
 const error = (code: string, status: number) => HttpResponse.json({ code }, { status })
-function sessionOwner() {
-  try {
-    const email: unknown = JSON.parse(sessionStorage.getItem('kurio.demo.session') || 'null')
-    return typeof email === 'string' && localStorage.getItem('kurio.demo.account.' + email) ? email : null
-  } catch {
-    return null
+const settlementTimers = new Set<string>()
+
+function publishOrder(owner: string, key: string, version: number) {
+  publish({ name: 'order.updated', owner, data: { id: key + ':' + version, resourceId: key, version } })
+}
+
+function publishStock(order: Order) {
+  for (const nftId of new Set(order.items.map(({ nftId }) => nftId))) {
+    const version = updateCatalogRevision(nftId)
+    publish({ name: 'nft.updated', data: { id: nftId + ':' + version, resourceId: nftId, version } })
   }
+}
+
+function scheduleSettlement(owner: string, key: string, stored: StoredOrder) {
+  const storageKey = orderKey(owner, key)
+  if (stored.settledPublished || settlementTimers.has(storageKey)) return
+  settlementTimers.add(storageKey)
+  setTimeout(() => {
+    settlementTimers.delete(storageKey)
+    void navigator.locks.request('kurio.mock.orders', () => {
+      const raw = localStorage.getItem(storageKey)
+      if (!raw) return
+      const latest = JSON.parse(raw) as StoredOrder
+      if (latest.settledPublished) return
+      if (currentOrder(latest).status === 'pending') {
+        scheduleSettlement(owner, key, latest)
+        return
+      }
+      localStorage.setItem(storageKey, JSON.stringify({ ...latest, settledPublished: true }))
+      publishOrder(owner, key, 2)
+      if (latest.outcome === 'declined') publishStock(latest.order)
+    })
+  }, Math.max(0, stored.settlesAt - Date.now()))
 }
 
 export const orderHandlers = [
   http.post('/api/orders', async ({ request }) => {
     const body = await request.json().catch(() => null) as Partial<OrderRequest> | null
-    const owner = sessionOwner()
+    const owner = getSessionUser(request)?.email
     if (!owner) return error('SESSION_REQUIRED', 401)
     const key = request.headers.get('Idempotency-Key')
     if (!key || !/^[a-z0-9-]{1,100}$/i.test(key) || typeof body?.provider !== 'string' ||
@@ -34,6 +63,7 @@ export const orderHandlers = [
       const existing = localStorage.getItem(storageKey)
       if (existing) {
         const stored = JSON.parse(existing) as StoredOrder
+        scheduleSettlement(owner, key, stored)
         return stored.fingerprint === fingerprint ? { order: currentOrder(stored) } : { code: 'IDEMPOTENCY_CONFLICT', status: 409 }
       }
       const fresh = buildQuote({ items: reviewedQuote.items, coupon: reviewedQuote.coupon ?? undefined })
@@ -49,7 +79,7 @@ export const orderHandlers = [
         items: fresh.quote.items.map((line) => {
           const nft = fixtures.find(({ id }) => id === line.nftId)!
           const edition = nft.editions.find(({ id }) => id === line.editionId)!
-          return cartItem(nft, edition, line.quantity)
+          return { ...cartItem(nft, edition, line.quantity), price: line.unitPrice }
         }),
       }
       const stored: StoredOrder = {
@@ -58,6 +88,9 @@ export const orderHandlers = [
         outcome: scenario === 'declined' ? 'declined' : 'confirmed',
       }
       localStorage.setItem(storageKey, JSON.stringify(stored))
+      scheduleSettlement(owner, key, stored)
+      publishOrder(owner, key, 1)
+      publishStock(order)
       return { order, created: true }
     })
     if ('code' in result && result.code !== undefined) return error(result.code, result.status)
@@ -67,10 +100,14 @@ export const orderHandlers = [
     }
     return HttpResponse.json(result.order, { status: result.created ? 201 : 200 })
   }),
-  http.get('/api/orders/:key', ({ params }) => {
-    const owner = sessionOwner()
+  http.get('/api/orders/:key', ({ params, request }) => {
+    const owner = getSessionUser(request)?.email
     if (!owner) return error('SESSION_REQUIRED', 401)
-    const raw = localStorage.getItem(orderKey(owner, String(params.key)))
-    return raw ? HttpResponse.json(currentOrder(JSON.parse(raw) as StoredOrder)) : error('ORDER_NOT_FOUND', 404)
+    const key = String(params.key)
+    const raw = localStorage.getItem(orderKey(owner, key))
+    if (!raw) return error('ORDER_NOT_FOUND', 404)
+    const stored = JSON.parse(raw) as StoredOrder
+    scheduleSettlement(owner, key, stored)
+    return HttpResponse.json(currentOrder(stored))
   }),
 ]

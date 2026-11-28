@@ -1,43 +1,24 @@
-/* eslint-disable react-refresh/only-export-components */
-import { createContext, useContext, useState } from 'react'
+﻿/* eslint-disable react-refresh/only-export-components */
+import axios from 'axios'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { authenticateSession, endSession, sessionQuery, sessionQueryKey, sessionTokens } from './session'
+import type { Credentials, SessionUser } from './session'
 
-function read<T>(storage: Storage, key: string, fallback: T): T {
-  try {
-    const value = storage.getItem(key)
-    return value ? JSON.parse(value) as T : fallback
-  } catch { return fallback }
-}
-
-interface PreviewUser { name: string; email: string }
-interface DemoAccount extends PreviewUser { salt: number[]; verifier: string }
-interface Credentials { email: string; password: string; name?: string }
-
-const accountKey = (email: string) => 'kurio.demo.account.' + email
-const favoriteKey = (email: string) => 'kurio.demo.favorites.' + email
-const sessionKey = 'kurio.demo.session'
-const getAccount = (email: string) => read<DemoAccount | null>(localStorage, accountKey(email), null)
-const publicUser = ({ name, email }: PreviewUser): PreviewUser => ({ name, email })
-
-async function passwordVerifier(password: string, salt: number[]) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: new Uint8Array(salt), iterations: 600_000, hash: 'SHA-256' }, key, 256)
-  return Array.from(new Uint8Array(bits)).map((byte) => byte.toString(16).padStart(2, '0')).join('')
-}
-
-function activeAccount() {
-  const email = read<string | null>(sessionStorage, sessionKey, null)
-  return email ? getAccount(email) : null
-}
-
-export function hasPreviewSession() {
-  return activeAccount() !== null
+function favoritesFor(email?: string): string[] {
+  if (!email) return []
+  try { return JSON.parse(localStorage.getItem('kurio.demo.favorites.' + email) || '[]') as string[] }
+  catch { return [] }
 }
 
 interface PreviewContext {
-  user: PreviewUser | null
+  user: SessionUser | null
+  sessionLoading: boolean
+  sessionError: boolean
+  retrySession: () => void
   authenticate: (credentials: Credentials) => Promise<string | null>
-  signOut: () => void
+  signOut: () => Promise<string | null>
   favorites: string[]
   toggleFavorite: (id: string) => void
 }
@@ -45,50 +26,81 @@ interface PreviewContext {
 const Context = createContext<PreviewContext | null>(null)
 
 export function PreviewProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState(() => {
-    const account = activeAccount()
-    return account ? publicUser(account) : null
+  const client = useQueryClient()
+  const session = useQuery({
+    ...sessionQuery,
+    refetchInterval: ({ state }) => state.data ? 2000 : false,
   })
-  const [favorites, setFavorites] = useState(() => user ? read<string[]>(localStorage, favoriteKey(user.email), []) : [])
+  const user = session.data ?? null
+  const previousOwner = useRef(user?.email)
+  const [favoriteEdit, setFavoriteEdit] = useState<{ email: string; ids: string[] }>()
+  const login = useMutation({ mutationFn: authenticateSession, gcTime: 0 })
+  const logout = useMutation({ mutationFn: endSession })
 
-  async function authenticate({ email, password, name }: Credentials) {
+  useEffect(() => {
+    const owner = previousOwner.current
+    previousOwner.current = user?.email
+    if (!owner || owner === user?.email) return
+    client.removeQueries({ predicate: ({ queryKey }) =>
+      (queryKey[0] === 'order' || queryKey[0] === 'cart-quote') && queryKey[1] === owner })
+  }, [client, user?.email])
+
+  useEffect(() => {
+    function refresh() { void client.invalidateQueries({ queryKey: sessionQueryKey }) }
+    window.addEventListener('kurio:session-required', refresh)
+    return () => window.removeEventListener('kurio:session-required', refresh)
+  }, [client])
+
+  async function updateSession(next: SessionUser | null, token?: string) {
+    await client.cancelQueries({ queryKey: sessionQueryKey })
+    if (token) sessionTokens.set(token)
+    else sessionTokens.clear()
+    setFavoriteEdit(undefined)
+    client.setQueryData(sessionQueryKey, next)
+  }
+
+  async function authenticate(credentials: Credentials) {
     try {
-      const account = getAccount(email)
-      if (name !== undefined) {
-        if (!name.trim()) return 'Informe um nome de usuário.'
-        if (account) return 'Já existe uma conta com este e-mail.'
-        const salt = Array.from(crypto.getRandomValues(new Uint8Array(16)))
-        const verifier = await passwordVerifier(password, salt)
-        if (getAccount(email)) return 'Já existe uma conta com este e-mail.'
-        localStorage.setItem(accountKey(email), JSON.stringify({ name, email, salt, verifier }))
-      } else if (!account || await passwordVerifier(password, account.salt) !== account.verifier) {
-        return 'E-mail ou senha inválidos.'
-      }
-      sessionStorage.setItem(sessionKey, JSON.stringify(email))
-      setFavorites(read<string[]>(localStorage, favoriteKey(email), []))
-      setUser(name !== undefined ? { name, email } : publicUser(account!))
+      const result = await login.mutateAsync(credentials)
+      await updateSession(result.user, result.token)
+      login.reset()
       return null
-    } catch {
+    } catch (error) {
+      login.reset()
+      const code = axios.isAxiosError<{ code: string }>(error) ? error.response?.data.code : undefined
+      if (code === 'ACCOUNT_CONFLICT') return 'Já existe uma conta com este e-mail.'
+      if (code === 'INVALID_CREDENTIALS') return 'E-mail ou senha inválidos.'
+      if (code === 'INVALID_REGISTRATION') return 'Confira o nome, o e-mail e a senha.'
       return 'Não foi possível acessar a conta de demonstração.'
     }
   }
 
-  function signOut() {
-    sessionStorage.removeItem(sessionKey)
-    setFavorites([])
-    setUser(null)
+  async function signOut() {
+    try {
+      await logout.mutateAsync()
+      await updateSession(null)
+      return null
+    } catch {
+      return 'Não foi possível sair da conta. Tente novamente.'
+    }
   }
 
   function toggleFavorite(id: string) {
     if (!user) return
-    const key = favoriteKey(user.email)
-    const current = read<string[]>(localStorage, key, [])
-    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    localStorage.setItem(key, JSON.stringify(next))
-    setFavorites(next)
+    const current = favoritesFor(user.email)
+    const ids = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    localStorage.setItem('kurio.demo.favorites.' + user.email, JSON.stringify(ids))
+    setFavoriteEdit({ email: user.email, ids })
   }
 
-  return <Context.Provider value={{ user, authenticate, signOut, favorites, toggleFavorite }}>{children}</Context.Provider>
+  const favorites = favoriteEdit && favoriteEdit.email === user?.email ? favoriteEdit.ids : favoritesFor(user?.email)
+
+  return <Context.Provider value={{
+    user, authenticate, signOut, favorites, toggleFavorite,
+    sessionLoading: session.isPending && Boolean(sessionTokens.get()),
+    sessionError: session.isError && session.data === undefined,
+    retrySession: () => void session.refetch(),
+  }}>{children}</Context.Provider>
 }
 
 export function usePreview() {

@@ -25,6 +25,7 @@ test('favorites belong to the signed-in account', async ({ page }) => {
   await page.goto('/favoritos')
   await expect(page.getByRole('link', { name: /Emerald Ape #042/ })).toBeVisible()
   await page.getByRole('button', { name: /Sair/ }).click()
+  await expect(page).toHaveURL((url) => url.pathname === '/')
   await page.goto('/login')
   await page.getByLabel('E-mail').fill('primeira@example.test')
   await page.getByLabel('Senha', { exact: true }).fill('senha-incorreta')
@@ -39,4 +40,24 @@ test('favorites belong to the signed-in account', async ({ page }) => {
   await expect(page).toHaveURL(/\/perfil/)
   await page.goto('/favoritos')
   await expect(page.getByText('Você ainda não tem NFTs favoritos.')).toBeVisible()
+})
+
+test('fixture login survives refresh and logout invalidates its token', async ({ page }) => {
+  await page.goto('/perfil')
+  await expect(page).toHaveURL(/\/login\?next=/)
+  await page.getByLabel('E-mail').fill('lia@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('Kurio-demo-2026')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page).toHaveURL(/\/perfil$/)
+  await expect(page.getByLabel('E-mail')).toHaveValue('lia@example.test')
+  await page.reload()
+  await expect(page.getByLabel('E-mail')).toHaveValue('lia@example.test')
+  const token = await page.evaluate(() => sessionStorage.getItem('kurio.session.token'))
+  await page.getByRole('button', { name: /Sair/ }).click()
+  await expect(page).toHaveURL((url) => url.pathname === '/')
+  const status = await page.evaluate(async (token) => {
+    const response = await fetch('/api/session', { headers: { Authorization: 'Bearer ' + token } })
+    return response.status
+  }, token)
+  expect(status).toBe(401)
 })

@@ -4,6 +4,7 @@ import { collections, parseCatalogSearch } from '../catalog/contracts'
 import type { CatalogResponse, Nft } from '../catalog/contracts'
 import { itemKey } from '../cart/storage'
 import { reservedQuantities } from './order-store'
+import { catalogOverride } from './catalog-overrides'
 
 const names = [
   ['Emerald Ape', '042', '1.19'], ['Violet Nomad', '314', '1.39'], ['Ivory Baron', '088', '1.79'],
@@ -34,13 +35,17 @@ const counts = Object.fromEntries(collections.map((collection) => [collection, f
 
 export function currentCatalog() {
   const reserved = reservedQuantities()
-  return fixtures.map((nft) => ({
-    ...nft,
-    editions: nft.editions.map((edition) => ({
-      ...edition,
-      available: Math.max(0, edition.available - (reserved.get(itemKey({ nftId: nft.id, editionId: edition.id })) ?? 0)),
-    })),
-  }))
+  return fixtures.map((nft) => {
+    const { editions } = catalogOverride(nft.id)
+    return {
+      ...nft,
+      editions: nft.editions.map((edition) => {
+        const key = itemKey({ nftId: nft.id, editionId: edition.id })
+        const current = { ...edition, ...editions[key] }
+        return { ...current, available: Math.max(0, current.available - (reserved.get(key) ?? 0)) }
+      }),
+    }
+  })
 }
 
 export const handlers = [

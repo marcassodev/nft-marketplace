@@ -6,6 +6,7 @@ export interface StoredOrder {
   fingerprint: string
   settlesAt: number
   outcome: 'confirmed' | 'declined'
+  settledPublished?: boolean
 }
 
 const prefix = 'kurio.mock.order.'

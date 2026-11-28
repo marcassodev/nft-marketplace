@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import axios from 'axios'
 import Decimal from 'decimal.js'
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
-import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useNavigate, useRouterState } from '@tanstack/react-router'
+import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { collections, parseCatalogSearch } from './catalog/contracts'
 import type { CatalogSearch, Nft } from './catalog/contracts'
 import { catalogQuery, nftQuery } from './catalog/queries'
@@ -14,10 +14,12 @@ import { Artwork, Icon, Modal, Stepper } from './kurio/art'
 import { eth } from './kurio/format'
 import { Account, Auth } from './kurio/Account'
 import { Checkout, Confirmation } from './kurio/Checkout'
-import { hasPreviewSession, PreviewProvider, usePreview } from './kurio/preview'
-import { authSearch } from './kurio/access'
+import { PreviewProvider, usePreview } from './kurio/preview'
+import { authSearch, requiresAccount } from './kurio/access'
+import { sessionQuery, sessionTokens } from './kurio/session'
 import { useFavorite } from './kurio/useFavorite'
 import type { OrderScenario } from './kurio/order-contract'
+import { RealtimeProvider } from './realtime/client'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, retry: 0 } } })
 const rootRoute = createRootRoute({
@@ -27,11 +29,21 @@ const rootRoute = createRootRoute({
 const catalogRoute = createRoute({ getParentRoute: () => rootRoute, path: '/', validateSearch: parseCatalogSearch, component: Catalog })
 const detailRoute = createRoute({ getParentRoute: () => rootRoute, path: '/nfts/$id', component: Detail })
 const cartRoute = createRoute({ getParentRoute: () => rootRoute, path: '/cart', component: CartPage })
-function requireAccount({ location }: { location: { href: string } }) {
-  if (!hasPreviewSession()) throw redirect({ to: '/login', search: { next: location.href }, replace: true })
+async function requireAccount({ location }: { location: { href: string } }) {
+  if (!sessionTokens.get() || !await queryClient.fetchQuery(sessionQuery)) {
+    throw redirect({ to: '/login', search: { next: location.href }, replace: true })
+  }
 }
+function PrivateRouteError() {
+  const currentRouter = useRouter()
+  return <div role="alert">
+    <p>Não foi possível abrir a página protegida.</p>
+    <button type="button" onClick={() => void currentRouter.invalidate()}>Tentar novamente</button>
+  </div>
+}
+const privateRouteOptions = { beforeLoad: requireAccount, errorComponent: PrivateRouteError }
 const checkoutRoute = createRoute({
-  getParentRoute: () => rootRoute, path: '/checkout', beforeLoad: requireAccount,
+  getParentRoute: () => rootRoute, path: '/checkout', ...privateRouteOptions,
   validateSearch: (raw: Record<string, unknown>): { coupon?: string; orderScenario?: OrderScenario } => ({
     coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined,
     orderScenario: raw.orderScenario === 'lost-response' || raw.orderScenario === 'declined' ? raw.orderScenario : undefined,
@@ -41,11 +53,11 @@ const checkoutRoute = createRoute({
     return <Checkout coupon={coupon} scenario={orderScenario} />
   },
 })
-const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', beforeLoad: requireAccount, component: Confirmation })
+const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', ...privateRouteOptions, component: Confirmation })
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', validateSearch: authSearch, component: () => <Auth key="login" register={false} next={loginRoute.useSearch().next} /> })
 const registerRoute = createRoute({ getParentRoute: () => rootRoute, path: '/register', validateSearch: authSearch, component: () => <Auth key="register" register next={registerRoute.useSearch().next} /> })
 const accountRoute = <T extends '/perfil' | '/carteiras' | '/atividade' | '/favoritos' | '/ofertas' | '/arquivos' | '/suporte'>(path: T) =>
-  createRoute({ getParentRoute: () => rootRoute, path, beforeLoad: requireAccount, component: () => <Account view={path} /> })
+  createRoute({ getParentRoute: () => rootRoute, path, ...privateRouteOptions, component: () => <Account view={path} /> })
 const router = createRouter({
   routeTree: rootRoute.addChildren([catalogRoute, detailRoute, cartRoute, checkoutRoute, confirmationRoute, loginRoute, registerRoute,
     accountRoute('/perfil'), accountRoute('/carteiras'), accountRoute('/atividade'), accountRoute('/favoritos'),
@@ -59,7 +71,21 @@ declare module '@tanstack/react-router' {
 
 function Shell() {
   const route = useRouterState({ select: (state) => state.matches[1]?.routeId })
+  const location = useRouterState({ select: (state) => state.location })
+  const { user, sessionError, retrySession } = usePreview()
+  const navigate = useNavigate()
+  const privateRoute = requiresAccount(location.pathname)
+  useEffect(() => {
+    if (privateRoute && !user && !sessionError) {
+      void navigate({ to: '/login', search: { next: location.href }, replace: true })
+    }
+  }, [location.href, navigate, privateRoute, sessionError, user])
   if (route === '/login' || route === '/register') return <Outlet />
+  if (privateRoute && !user && sessionError) return <div role="alert">
+    <p>Não foi possível verificar sua sessão.</p>
+    <button type="button" onClick={retrySession}>Tentar novamente</button>
+  </div>
+  if (privateRoute && !user) return <p role="status">Verificando sessão…</p>
   return <ShellContent />
 }
 
@@ -261,10 +287,11 @@ function DetailContent({ nft }: { nft: Nft }) {
 }
 
 export default function App() {
-  return <QueryClientProvider client={queryClient}><PreviewProvider><MarketplaceRouter /></PreviewProvider></QueryClientProvider>
+  return <QueryClientProvider client={queryClient}><PreviewProvider><RealtimeProvider><MarketplaceRouter /></RealtimeProvider></PreviewProvider></QueryClientProvider>
 }
 
 function MarketplaceRouter() {
-  const { user } = usePreview()
+  const { user, sessionLoading } = usePreview()
+  if (sessionLoading) return <p role="status">Verificando sessão…</p>
   return <CartProvider userId={user?.email}><RouterProvider router={router} /></CartProvider>
 }

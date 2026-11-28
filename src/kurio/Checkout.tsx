@@ -12,12 +12,16 @@ import { usePreview } from './preview'
 import type { OrderScenario } from './order-contract'
 import { createOrder, orderQuery, pendingOrderKey, receiptOrderKey } from './orders'
 import type { OrderAttempt } from './orders'
+import { sessionQueryKey } from './session'
+import type { SessionUser } from './session'
+import { useRealtime } from '../realtime/client'
 
 const providers = ['WalletConnect', 'MetaMask', 'Coinbase Wallet']
 
 export function Checkout({ coupon = '', scenario }: { coupon?: string; scenario?: OrderScenario }) {
   const { items, applyPurchase, ready } = useCart()
   const { user } = usePreview()
+  const { connected } = useRealtime()
   const navigate = useNavigate()
   const [provider, setProvider] = useState('Coinbase Wallet')
   const [walletSlot, setWalletSlot] = useState('')
@@ -39,17 +43,19 @@ export function Checkout({ coupon = '', scenario }: { coupon?: string; scenario?
     { label: 'Principal', fields: defaults },
     { label: 'Secundária', fields: reserve },
   ].filter(({ fields }) => fields.address?.trim())
-  const { current: quotation, couponError } = useCartQuote(items, coupon, user?.email)
+  const { current: quotation, couponError, marketChanged, stockConflict } = useCartQuote(items, coupon, user?.email)
   const quote = quotation.isError || couponError ? undefined : quotation.data
   const order = useQuery({
     ...orderQuery(user?.email, attempt?.key),
     staleTime: 0,
-    refetchInterval: ({ state }) => state.data?.status === 'confirmed' || state.data?.status === 'declined' ? false : 500,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
   const { mutate, isPending: processing } = useMutation({
     mutationFn: createOrder,
     onSettled: () => { requestInFlight.current = false },
     onSuccess: (result, submission) => {
+      if (queryClient.getQueryData<SessionUser | null>(sessionQueryKey)?.email !== user?.email) return
       queryClient.setQueryData(orderQuery(user?.email, submission.key).queryKey, (current) =>
         current && current.status !== 'pending' ? current : result)
     },
@@ -93,7 +99,11 @@ export function Checkout({ coupon = '', scenario }: { coupon?: string; scenario?
     <p role="status">{order.data?.status === 'declined' ? 'Pagamento recusado.' :
       confirmed ? 'Pagamento confirmado. Preparando recibo…' : order.data ? 'Pagamento pendente.' : 'Consultando pedido…'}</p>
     {message && order.data?.status !== 'declined' && <p role="alert">{message}</p>}
-    {order.isError && <p role="alert">Não foi possível consultar o pedido. A consulta será repetida.</p>}
+    {!connected && !confirmed && order.data?.status !== 'declined' && <>
+      <p role="status">Reconectando atualizações do pedido…</p>
+      {!order.isError && <button type="button" disabled={order.isFetching} onClick={() => void order.refetch()}>Consultar pedido</button>}
+    </>}
+    {order.isError && <div role="alert"><p>Não foi possível consultar o pedido.</p><button type="button" onClick={() => void order.refetch()}>Consultar novamente</button></div>}
     {order.data === null && !processing && <button type="button" className="primary" onClick={() => {
       if (requestInFlight.current) return
       requestInFlight.current = true
@@ -158,8 +168,9 @@ export function Checkout({ coupon = '', scenario }: { coupon?: string; scenario?
           </label>)}
         </fieldset>
         {couponError && <p role="alert">{couponError} <Link to="/cart">Voltar ao carrinho</Link></p>}
+        {marketChanged && <p role="status">Preço ou disponibilidade mudou. Revise a cotação antes de confirmar.</p>}
         {quotation.isPending && <p role="status">Calculando cotação…</p>}
-        {quotation.isError && <div role="alert"><p>Não foi possível cotar o pedido.</p><button type="button" onClick={() => void quotation.refetch()}>Tentar novamente</button></div>}
+        {quotation.isError && <div role="alert"><p>{stockConflict ? 'A quantidade disponível mudou. Ajuste seu carrinho.' : 'Não foi possível cotar o pedido.'}</p>{stockConflict && <Link to="/cart">Voltar ao carrinho</Link>} <button type="button" onClick={() => void quotation.refetch()}>Tentar novamente</button></div>}
         {!attempt && message && <p role="alert">{message}</p>}
         <button className="primary full confirm-button" disabled={processing || !quote || quotation.isFetching}>{processing ? 'Confirmando…' : 'Confirmar compra'}</button>
       </div>
