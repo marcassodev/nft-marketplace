@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import type { CatalogSearch, Nft } from '../catalog/contracts'
 import { Artwork, Icon } from './art'
 import { art, eth } from './format'
-import { usePreview } from './preview'
+import { useFavorite } from './useFavorite'
 
 const slides = [
   ['SEJA DONO DO FUTURO DA ARTE DIGITAL', 'Descubra NFTs selecionados de criadores emergentes e consagrados. Colecione arte digital rara, apoie artistas e tenha uma parte da cultura da internet.'],
@@ -30,15 +30,14 @@ export function Hero() {
 }
 
 export function NftCard({ nft }: { nft: Nft }) {
-  const { favorites, toggleFavorite } = usePreview()
-  const favorite = favorites.includes(nft.id)
+  const { favorite, toggleFavorite } = useFavorite(nft.id)
   return <article className="nft-card">
     <Link className="nft-card-link" to="/nfts/$id" params={{ id: nft.id }}>
       <div className="card-image"><Artwork nft={nft} />{nft.rare && <span className="rare">RARO</span>}</div>
       <h3>{nft.name}</h3>
       <p className="price">{nft.editions[0] ? eth(nft.editions[0].price) : 'Sem edições'}</p>
     </Link>
-    <button className="round card-favorite" type="button" aria-label={favorite ? 'Remover dos favoritos' : 'Favoritar ' + nft.name} aria-pressed={favorite} onClick={() => toggleFavorite(nft.id)}>{favorite ? '♥' : <Icon name="heart" />}</button>
+    <button className="round card-favorite" type="button" aria-label={favorite ? 'Remover dos favoritos' : 'Favoritar ' + nft.name} aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥' : <Icon name="heart" />}</button>
   </article>
 }
 

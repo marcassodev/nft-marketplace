@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 test('Kurio routes connect registration, profile, wallets and favorites', async ({ page }) => {
   await page.goto('/register')
-  const dialog = page.getByRole('dialog')
+  const dialog = page.getByRole('main')
   await dialog.getByRole('textbox', { name: 'Nome de usuário' }).fill('Galeria')
   await dialog.getByRole('textbox', { name: 'E-mail' }).fill('galeria@example.test')
   await dialog.getByLabel('Senha', { exact: true }).fill('demo-test-123')
@@ -24,6 +24,13 @@ test('Kurio routes connect registration, profile, wallets and favorites', async 
 test('a wallet checkout clears the cart and retains its confirmation after reload', async ({ page, viewport }) => {
   await page.goto('/nfts/orbit-1')
   await page.getByRole('button', { name: /^Comprar( NFT)?$/i }).click()
+  await expect(page).toHaveURL(/\/login\?next=/)
+  await page.getByRole('main').getByRole('link', { name: 'Crie uma conta', exact: true }).click()
+  await page.getByLabel('Nome de usuário').fill('Galeria')
+  await page.getByLabel('E-mail').fill('galeria@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('demo-test-123')
+  await page.getByLabel('Confirmar senha').fill('demo-test-123')
+  await page.getByRole('button', { name: /Criar conta|Criar perfil/ }).click()
   await expect(page).toHaveURL(/\/cart/)
   await page.getByRole('button', { name: /Aumentar quantidade/ }).click()
   await expect(page.getByLabel('quantidade de Emerald Ape #042', { exact: true })).toHaveText('2')

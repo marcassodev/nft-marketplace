@@ -22,6 +22,7 @@ export function Checkout({ discount }: { discount: boolean }) {
   const [otherWallet, setOtherWallet] = useState(false)
   const [processing, setProcessing] = useState(false)
   const [message, setMessage] = useState('')
+  const receiptKey = 'kurio.receipt.' + user?.email
   const walletKey = 'kurio.wallet.' + (user?.email ?? 'guest')
   const defaults = JSON.parse(sessionStorage.getItem(walletKey) || '{}') as Record<string, string>
   const reserve = JSON.parse(sessionStorage.getItem(walletKey + '.secondary') || '{}') as Record<string, string>
@@ -41,10 +42,10 @@ export function Checkout({ discount }: { discount: boolean }) {
       setMessage('')
       const receipt: Receipt = { items, discount, provider, date: new Date().toISOString() }
       try {
-        sessionStorage.setItem('kurio.receipt', JSON.stringify(receipt))
+        sessionStorage.setItem(receiptKey, JSON.stringify(receipt))
         const error = await clear()
         if (error) {
-          sessionStorage.removeItem('kurio.receipt')
+          sessionStorage.removeItem(receiptKey)
           setMessage(error)
           setProcessing(false)
           return
@@ -88,8 +89,9 @@ export function Checkout({ discount }: { discount: boolean }) {
 }
 
 export function Confirmation() {
+  const { user } = usePreview()
   let receipt: Receipt | null = null
-  try { receipt = JSON.parse(sessionStorage.getItem('kurio.receipt') || 'null') as Receipt | null } catch { /* See the empty state. */ }
+  try { receipt = JSON.parse(sessionStorage.getItem('kurio.receipt.' + user?.email) || 'null') as Receipt | null } catch { /* See the empty state. */ }
   if (!receipt) return <div className="empty"><h1>Confirmação</h1><p>Nenhuma compra para exibir.</p><Link className="primary" to="/" search={parseCatalogSearch({})}>Voltar ao mercado</Link></div>
 
   return <article className="receipt">

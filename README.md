@@ -22,7 +22,7 @@ O Vite informa o endereço local. Os mocks MSW ficam ativos por padrão em desen
 | Perfil e carteiras | `/perfil`, `/carteiras` |
 | Favoritos | `/favoritos` |
 
-A autenticação local do protótipo aceita dados de demonstração e guarda o nome e e-mail durante a sessão do navegador. O formulário não armazena senhas. A autenticação do outro agente será conectada pelo contrato em `COORDENACAO.md`. Carteiras e compras são simuladas. As artes em `public/kurio` foram geradas para o protótipo.
+O ambiente de demonstração exige cadastro para compras, favoritos e páginas da conta. Use dados fictícios. As contas (com verificador de senha) e os favoritos ficam neste navegador, e a sessão termina ao fechar a aba. A autenticação do outro agente será conectada pelo contrato em `COORDENACAO.md`. Carteiras e compras são simuladas. As artes em `public/kurio` foram geradas para o protótipo.
 
 ## Verificação
 
