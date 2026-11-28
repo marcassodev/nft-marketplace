@@ -1,0 +1,201 @@
+import { parseCatalogSearch } from '../catalog/contracts'
+import { useState } from 'react'
+import type { FormEvent } from 'react'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { Field, Icon, Modal } from './art'
+import { NftCard } from './Catalog'
+import { usePreview } from './preview'
+import { useQueries } from '@tanstack/react-query'
+import { nftQuery } from '../catalog/queries'
+
+export function Auth({ register }: { register: boolean }) {
+  const navigate = useNavigate()
+  const { signIn } = usePreview()
+  const [visible, setVisible] = useState(false)
+  const [message, setMessage] = useState('')
+  const close = () => void navigate({ to: '/', search: parseCatalogSearch({}) })
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    if (register && data.get('password') !== data.get('confirm')) {
+      setMessage('As senhas precisam ser iguais.')
+      return
+    }
+    const email = String(data.get('email')).trim().toLowerCase()
+    signIn({ name: String(data.get('name') || email.split('@')[0]), email })
+    void navigate({ to: '/perfil' })
+  }
+
+  return <Modal className="auth-modal" close={close} label={register ? 'Criar conta' : 'Entrar'}>
+    <p className="auth-brand">KURIO</p>
+    <nav className="auth-tabs" aria-label="Conta">
+      <Link to="/login" activeProps={{ className: 'active' }}>Entrar</Link>
+      <Link to="/register" activeProps={{ className: 'active' }}>Criar conta</Link>
+    </nav>
+    <h1 className="auth-mobile-title">{register ? 'Criar perfil de colecionador' : 'Entrar'}</h1>
+    <p className="auth-intro">{register ? 'Crie seu perfil de colecionador e conecte uma carteira quando quiser.' : 'Entre para gerenciar sua carteira, coleção e perfil de criador.'}</p>
+    <form onSubmit={submit} className="auth-form">
+      {register && <input autoFocus aria-label="Nome de usuário" name="name" placeholder="Nome de usuário" autoComplete="username" required />}
+      <input autoFocus={!register} aria-label="E-mail" name="email" type="email" placeholder={register ? 'Digite seu e-mail' : 'contato@email.com'} autoComplete="email" required />
+      <div className="password">
+        <input aria-label="Senha" name="password" type={visible ? 'text' : 'password'} placeholder="Senha" autoComplete={register ? 'new-password' : 'current-password'} required minLength={6} />
+        <button type="button" className="plain" aria-label={visible ? 'Ocultar senha' : 'Exibir senha'} onClick={() => setVisible(!visible)}>{visible ? '◉' : '⊘'}</button>
+      </div>
+      {register ? <input aria-label="Confirmar senha" name="confirm" type={visible ? 'text' : 'password'} placeholder="Confirmar senha" autoComplete="new-password" required minLength={6} /> :
+        <button type="button" className="plain auth-help" onClick={() => setMessage('A recuperação de senha estará disponível com a integração de autenticação.')}>Esqueceu a senha?</button>}
+      <button className="primary auth-submit" type="submit">{register ? <><span className="desktop-title">Criar conta</span><span className="mobile-title">Criar perfil</span></> : 'Entrar'}</button>
+    </form>
+    <div className="auth-divider">Ou continue com</div>
+    <div className="auth-social">
+      <button type="button" onClick={() => setMessage('O login com Google será habilitado pela integração de autenticação.')}><b className="google">G</b> Continuar com Google</button>
+      <button type="button" onClick={() => setMessage('O login com Facebook será habilitado pela integração de autenticação.')}><b className="facebook">f</b> Continuar com Facebook</button>
+    </div>
+    {message && <p className="auth-message" role="status">{message}</p>}
+    <p className="auth-switch">{register ? <>Já tem uma conta? <Link to="/login">Entre</Link></> : <>Novo na Kurio? <Link to="/register">Crie uma conta</Link></>}</p>
+  </Modal>
+}
+
+const profileLinks = [
+  ['♙', 'Dados do perfil', '/perfil'],
+  ['⌖', 'Carteiras', '/carteiras'],
+  ['▦', 'Atividade', '/atividade'],
+  ['♡', 'Lista de interesse', '/favoritos'],
+  ['♧', 'Ofertas', '/ofertas'],
+  ['⇩', 'Arquivos baixados', '/arquivos'],
+  ['△', 'Suporte', '/suporte'],
+] as const
+
+export function Account({ view }: { view: typeof profileLinks[number][2] }) {
+  const { signOut, user } = usePreview()
+  const navigate = useNavigate()
+
+  return <div className="account-layout">
+    <aside className="profile-nav">
+      <h2>Meu perfil</h2>
+      <nav aria-label="Meu perfil">
+        {profileLinks.map(([symbol, label, route]) => <Link key={route} to={route} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><span aria-hidden="true">{symbol}</span>{label}</Link>)}
+        {user ? <button className="plain" onClick={() => { signOut(); void navigate({ to: '/', search: parseCatalogSearch({}) }) }}>↪ Sair</button> :
+          <Link to="/login"><Icon name="account" />Entrar</Link>}
+      </nav>
+    </aside>
+    {view === '/perfil' ? <Profile key={user?.email} /> :
+      view === '/carteiras' ? <Wallets key={user?.email} /> :
+      view === '/favoritos' ? <Favorites /> :
+      <section className="profile-content"><h1>{profileLinks.find((entry) => entry[2] === view)?.[1]}</h1>
+        <p className="muted">{view === '/suporte' ? 'Precisa de ajuda com sua carteira ou coleção?' : 'Nenhum registro por enquanto.'}</p></section>}
+  </div>
+}
+
+function loadForm(key: string): Record<string, string> {
+  try { return JSON.parse(sessionStorage.getItem(key) || '{}') as Record<string, string> } catch { return {} }
+}
+
+function storeForm(event: FormEvent<HTMLFormElement>, key: string) {
+  event.preventDefault()
+  const fields = Array.from(new FormData(event.currentTarget).entries()).flatMap(([name, value]) =>
+    typeof value === 'string' && !name.startsWith('password') ? [[name, value]] : [])
+  sessionStorage.setItem(key, JSON.stringify(Object.fromEntries(fields)))
+}
+
+function Profile() {
+  const { user } = usePreview()
+  const key = 'kurio.profile.' + (user?.email ?? 'guest')
+  const values = loadForm(key)
+  const [avatar, setAvatar] = useState<string>()
+  const [message, setMessage] = useState('')
+  return <section className="profile-content">
+    <h1>Perfil do colecionador</h1>
+    <form key={key} onSubmit={(event) => {
+      storeForm(event, key)
+      const data = new FormData(event.currentTarget)
+      setMessage(data.get('password-new') ? 'Perfil salvo. A alteração de senha depende da integração de autenticação.' : 'Perfil salvo.')
+    }}>
+      <div className="field-grid">
+        <Field label="Nome de exibição" name="display" defaultValue={values.display ?? user?.name} required />
+        <Field label="Nome de usuário" name="username" defaultValue={values.username ?? user?.name} required />
+        <Field label="E-mail" name="email" type="email" defaultValue={values.email ?? user?.email} required />
+        <Field label="Nome ENS" name="ens" defaultValue={values.ens} placeholder=".eth" />
+        <Field label="Apelido da carteira" name="alias" defaultValue={values.alias} />
+        <div className="avatar-field"><p>Avatar</p><div>
+          <span className="round">{avatar ? <img src={avatar} alt="Avatar escolhido" /> : '☻'}</span>
+          <label className="primary">Alterar<input className="sr-only" type="file" accept="image/*" onChange={(event) => {
+            const file = event.target.files?.[0]
+            if (!file) return
+            const reader = new FileReader()
+            reader.onload = () => setAvatar(String(reader.result))
+            reader.readAsDataURL(file)
+          }} /></label>
+          <button className="plain" type="button" onClick={() => setAvatar(undefined)}>Remover</button>
+        </div></div>
+      </div>
+      <div className="password-fields">
+        <h2>Alterar senha</h2>
+        <Field label="Senha atual" name="password-current" type="password" />
+        <Field label="Nova senha" name="password-new" type="password" />
+        <Field label="Confirmar nova senha" name="password-confirm" type="password" />
+      </div>
+      <button className="primary" type="submit">Salvar</button>
+      {message && <p role="status">{message}</p>}
+    </form>
+  </section>
+}
+
+export function WalletFields({ values = {}, checkout = false }: { values?: Record<string, string>; checkout?: boolean }) {
+  return <div className="field-grid wallet-fields">
+    <Field label="Nome de exibição" name="display" defaultValue={values.display} required />
+    {checkout ? <Field label="Nome de usuário" name="alias" defaultValue={values.alias} required /> :
+      <Field label="Apelido da carteira" name="alias" defaultValue={values.alias} required />}
+    <label className="field">Rede <span className="required">*</span>
+      <select name="network" defaultValue={values.network ?? ''} required>
+        <option value="" disabled>Selecione uma rede</option><option>Ethereum</option><option>Polygon</option>
+      </select>
+    </label>
+    <Field label="Nome do perfil" name="profile" defaultValue={values.profile} required />
+    <Field label="Endereço da carteira" name="address" defaultValue={values.address} placeholder="Endereço 0x da carteira" required />
+    <Field label="Carteira secundária" name="secondary" defaultValue={values.secondary} placeholder="ENS ou carteira secundária (opcional)" />
+    <label className="field">Tipo de carteira <span className="required">*</span>
+      <select name="wallet" defaultValue={values.wallet ?? ''} required>
+        <option value="" disabled>Selecione uma carteira</option><option>WalletConnect</option><option>MetaMask</option><option>Coinbase Wallet</option>
+      </select>
+    </label>
+    <Field label="Código de indicação" name="referral" defaultValue={values.referral} />
+    <Field type="email" label="E-mail" name="email" defaultValue={values.email} required />
+    <Field label="Nome ENS" name="ens" defaultValue={values.ens} placeholder=".eth" />
+  </div>
+}
+
+function Wallets() {
+  const { user } = usePreview()
+  const key = 'kurio.wallet.' + (user?.email ?? 'guest')
+  const values = loadForm(key)
+  const [secondary, setSecondary] = useState(false)
+  const [message, setMessage] = useState('')
+  return <section className="profile-content">
+    <header className="heading-row"><h1>Carteira principal</h1><button className="plain accent" type="button" form="wallet-form" onClick={() => document.querySelector<HTMLInputElement>('#wallet-form input')?.focus()}>Adicionar</button></header>
+    <p className="muted">Estas carteiras ficam disponíveis no pagamento e para receber NFTs comprados.</p>
+    <form id="wallet-form" onSubmit={(event) => { storeForm(event, key); setMessage('Carteira salva.') }}>
+      <WalletFields values={{ ...values, email: values.email ?? user?.email }} />
+      <button type="submit" className="primary">Salvar carteira</button>
+      {message && <p role="status">{message}</p>}
+    </form>
+    <div className="heading-row secondary-wallet">
+      <h2>Carteira secundária</h2>
+      <button type="button" className="plain accent" onClick={() => setSecondary(!secondary)}>{secondary ? 'Fechar' : 'Adicionar'}</button>
+    </div>
+    {secondary ? <form onSubmit={(event) => { storeForm(event, key + '.secondary'); setSecondary(false); setMessage('Carteira secundária salva.') }}>
+      <WalletFields values={loadForm(key + '.secondary')} />
+      <button className="primary">Salvar carteira secundária</button>
+    </form> : <p className="muted">{loadForm(key + '.secondary').address || 'Você ainda não adicionou uma carteira secundária.'}</p>}
+  </section>
+}
+
+function Favorites() {
+  const { favorites } = usePreview()
+  const results = useQueries({ queries: favorites.map(nftQuery) })
+  return <section className="profile-content">
+    <h1>Lista de interesse</h1>
+    {favorites.length === 0 ? <p className="muted">Você ainda não tem NFTs favoritos.</p> :
+      <div className="nft-grid">{results.flatMap(({ data }) => data ? [<NftCard key={data.id} nft={data} />] : [])}</div>}
+  </section>
+}

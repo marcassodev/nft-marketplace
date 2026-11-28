@@ -1,75 +1,37 @@
-# React + TypeScript + Vite
+# Kurio
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Protótipo responsivo de um mercado de NFTs em React e Vite. A vitrine, os detalhes, o carrinho e o checkout usam dados de demonstração.
 
-Currently, two official plugins are available:
+## Desenvolvimento
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+npm.cmd ci --legacy-peer-deps
+npm.cmd run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+O Vite informa o endereço local. Os mocks MSW ficam ativos por padrão em desenvolvimento. Para gerar um build de demonstração, defina `VITE_ENABLE_MOCKS=true` antes de executar `npm run build`. O host deve servir `/mockServiceWorker.js` e direcionar as rotas da aplicação para `index.html`.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+| Tela | Rota |
+| --- | --- |
+| Mercado | `/` |
+| Detalhe | `/nfts/orbit-1` |
+| Carrinho | `/cart` |
+| Pagamento | `/checkout` |
+| Confirmação | `/confirmacao` |
+| Entrar e criar conta | `/login`, `/register` |
+| Perfil e carteiras | `/perfil`, `/carteiras` |
+| Favoritos | `/favoritos` |
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+A autenticação local do protótipo aceita dados de demonstração e guarda o nome e e-mail durante a sessão do navegador. O formulário não armazena senhas. A autenticação do outro agente será conectada pelo contrato em `COORDENACAO.md`. Carteiras e compras são simuladas. As artes em `public/kurio` foram geradas para o protótipo.
 
+## Verificação
+
+```powershell
+npm.cmd run typecheck
+npm.cmd run lint
+npm.cmd run build
+npx.cmd playwright install chromium --no-shell
+npm.cmd run test:e2e
 ```
+
+Os cenários Playwright rodam em desktop e mobile.
