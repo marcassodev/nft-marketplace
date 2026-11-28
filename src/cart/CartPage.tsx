@@ -70,7 +70,7 @@ export function CartPage() {
               setBusy(false)
             }} />
             <strong className="price cart-total">{eth(quotedLine?.subtotal ?? new Decimal(price).times(item.quantity).toFixed())}</strong>
-            <button type="button" className="plain accent cart-remove" aria-label={'Remover ' + item.name + ' ' + item.edition} onClick={() => remove(itemKey(item))}><Icon name="trash" /></button>
+            <button type="button" className="plain accent cart-remove" aria-label={'Remover ' + item.name + ' ' + item.edition} onClick={() => remove(item)}><Icon name="trash" /></button>
           </li>})}</ul>
         </div>
         <aside className="cart-summary">

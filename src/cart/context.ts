@@ -6,8 +6,8 @@ export const CartContext = createContext<{
   items: CartItem[]
   add: (nft: Nft, edition: Edition, quantity: number) => Promise<string | null>
   setQuantity: (item: CartItem, quantity: number) => Promise<string | null>
-  applyPurchase: (orderId: string, purchased: CartItem[]) => Promise<string | null>
-  remove: (key: string) => void
+  applyPurchase: (orderId: string) => Promise<string | null>
+  remove: (item: CartItem) => void
   error: string
   ready: boolean
   retry: () => void

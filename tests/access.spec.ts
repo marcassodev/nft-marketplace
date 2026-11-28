@@ -1,5 +1,23 @@
 import { expect, test } from '@playwright/test'
 
+test('favorite mutation rolls back on an API error and succeeds on retry', async ({ page }) => {
+  await page.goto('/login?next=/nfts/orbit-1')
+  await page.getByLabel('E-mail').fill('lia@example.test')
+  await page.getByLabel('Senha', { exact: true }).fill('Kurio-demo-2026')
+  await page.getByRole('button', { name: 'Entrar', exact: true }).click()
+  await expect(page).toHaveURL(/\/nfts\/orbit-1/)
+  const favorite = page.getByRole('button', { name: /Favorit/ })
+  await page.evaluate(() => fetch('/api/mock/favorites/fail-next', { method: 'POST' }))
+  await favorite.click()
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('alert')).toHaveText('Não foi possível atualizar os favoritos. Tente novamente.')
+  await expect(favorite).toHaveAttribute('aria-pressed', 'false')
+  await favorite.click()
+  await expect(favorite).toHaveAttribute('aria-pressed', 'true')
+  await page.goto('/favoritos')
+  await expect(page.getByRole('link', { name: /Emerald Ape #042/ })).toBeVisible()
+})
+
 test('guest routes require an account and auth has its own page', async ({ page }) => {
   for (const path of ['/checkout', '/favoritos', '/perfil', '/carteiras', '/confirmacao']) {
     await page.goto(path)

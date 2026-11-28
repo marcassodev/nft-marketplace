@@ -10,7 +10,9 @@ import { CartPage } from './cart/CartPage'
 import { CartProvider } from './cart/CartProvider'
 import { useCart } from './cart/context'
 import { CatalogControls, Hero, NftCard } from './kurio/Catalog'
-import { Artwork, Icon, Modal, Stepper } from './kurio/art'
+import { Artwork, Icon, Stepper } from './kurio/art'
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from './components/ui/dialog'
+import { NativeSelect, NativeSelectOption } from './components/ui/native-select'
 import { eth } from './kurio/format'
 import { Account, Auth } from './kurio/Account'
 import { Checkout, Confirmation } from './kurio/Checkout'
@@ -44,13 +46,14 @@ function PrivateRouteError() {
 const privateRouteOptions = { beforeLoad: requireAccount, errorComponent: PrivateRouteError }
 const checkoutRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/checkout', ...privateRouteOptions,
-  validateSearch: (raw: Record<string, unknown>): { coupon?: string; orderScenario?: OrderScenario } => ({
+  validateSearch: (raw: Record<string, unknown>): { coupon?: string; orderScenario?: OrderScenario; walletScenario?: 'declined' } => ({
     coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined,
     orderScenario: raw.orderScenario === 'lost-response' || raw.orderScenario === 'declined' ? raw.orderScenario : undefined,
+    walletScenario: raw.walletScenario === 'declined' ? 'declined' : undefined,
   }),
   component: () => {
-    const { coupon, orderScenario } = checkoutRoute.useSearch()
-    return <Checkout coupon={coupon} scenario={orderScenario} />
+    const { coupon, orderScenario, walletScenario } = checkoutRoute.useSearch()
+    return <Checkout coupon={coupon} scenario={orderScenario} walletScenario={walletScenario} />
   },
 })
 const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', ...privateRouteOptions, component: Confirmation })
@@ -90,7 +93,7 @@ function Shell() {
 }
 
 function ShellContent() {
-  const { user } = usePreview()
+  const { user, favoriteFeedback } = usePreview()
   const { items, ready } = useCart()
   const navigate = useNavigate()
   const location = useRouterState({ select: (state) => state.location })
@@ -120,6 +123,7 @@ function ShellContent() {
       </nav>
     </header>
     <main id="content" className="shell site-content" data-view={catalog ? 'catalog' : path.split('/')[1]} tabIndex={-1}>
+      {favoriteFeedback && <p role="alert">{favoriteFeedback}</p>}
       <Outlet />
     </main>
     {(catalog || path === '/favoritos' || path === '/perfil' || path === '/carteiras') && <nav className="mobile-nav" aria-label="Menu mobile">
@@ -164,9 +168,11 @@ function CatalogContent({ search, update }: {
               <button key={sort} className={'plain ' + (tab === sort ? 'active' : '')} aria-pressed={tab === sort} onClick={() => update({ sort })}>{label}</button>)}
           </div>
           <label className="sort">Ordenar por:
-            <select aria-label="Ordenar por" value={tab === 'recent' ? search.sort : 'recent'} onChange={(event) => update({ sort: parseCatalogSearch({ sort: event.target.value }).sort })}>
-              <option value="recent">Listados recentemente</option><option value="price-asc">Menor preço</option><option value="price-desc">Maior preço</option>
-            </select>
+            <NativeSelect aria-label="Ordenar por" value={tab === 'recent' ? search.sort : 'recent'} onChange={(event) => update({ sort: parseCatalogSearch({ sort: event.target.value }).sort })}>
+              <NativeSelectOption value="recent">Listados recentemente</NativeSelectOption>
+              <NativeSelectOption value="price-asc">Menor preço</NativeSelectOption>
+              <NativeSelectOption value="price-desc">Maior preço</NativeSelectOption>
+            </NativeSelect>
           </label>
         </div>
         <label className="search desktop-search"><Icon name="search" /><input type="search" aria-label="Buscar NFTs" placeholder="Buscar NFTs" maxLength={100} value={search.q} onChange={(event) => update({ q: event.target.value }, true)} /></label>
@@ -206,12 +212,11 @@ function Detail() {
 function DetailContent({ nft }: { nft: Nft }) {
   const { add, ready } = useCart()
   const { user } = usePreview()
-  const { favorite, toggleFavorite } = useFavorite(nft.id)
+  const { favorite, favoriteBusy, toggleFavorite } = useFavorite(nft.id)
   const navigate = useNavigate()
   const [editionId, setEditionId] = useState(nft.editions[0]?.id)
   const [quantity, setQuantity] = useState(1)
   const [photo, setPhoto] = useState(0)
-  const [zoom, setZoom] = useState(false)
   const [reviews, setReviews] = useState(false)
   const [busy, setBusy] = useState(false)
   const [feedback, setFeedback] = useState<{ message: string; error?: boolean }>()
@@ -235,11 +240,21 @@ function DetailContent({ nft }: { nft: Nft }) {
     <div className="detail-layout">
       <div className="detail-mobile-actions">
         <Link to="/" search={parseCatalogSearch({})} className="round" aria-label="Voltar ao mercado"><Icon name="back" /></Link>
-        <button className="round" aria-label="Favoritar NFT" aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥' : '♡'}</button>
+        <button className="round" aria-label="Favoritar NFT" aria-pressed={favorite} disabled={favoriteBusy} onClick={toggleFavorite}>{favorite ? '♥' : '♡'}</button>
       </div>
       <div className="gallery">
         <div className="thumbs">{[0, 1, 2, 3].map((index) => <button type="button" key={index} aria-label={'Vista ' + (index + 1)} aria-pressed={photo === index} onClick={() => setPhoto(index)}><Artwork nft={nft} className={'view-' + index} /></button>)}</div>
-        <div className="gallery-main"><Artwork nft={nft} className={'view-' + photo} /><button className="round" type="button" aria-label="Ampliar imagem" onClick={() => setZoom(true)}><Icon name="zoom" /></button></div>
+        <div className="gallery-main">
+          <Artwork nft={nft} className={'view-' + photo} />
+          <Dialog>
+            <DialogTrigger asChild><button className="round" type="button" aria-label="Ampliar imagem"><Icon name="zoom" /></button></DialogTrigger>
+            <DialogContent className="zoom-modal" aria-describedby={undefined}>
+              <DialogTitle className="sr-only">Imagem ampliada</DialogTitle>
+              <DialogClose className="modal-close plain" aria-label="Fechar"><Icon name="close" /></DialogClose>
+              <Artwork nft={nft} className={'view-' + photo} />
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
       <div className="detail-copy">
         <h1>{nft.name}</h1>
@@ -256,7 +271,7 @@ function DetailContent({ nft }: { nft: Nft }) {
               <strong className="price mobile-title">{eth(new Decimal(edition.price).times(quantity).toFixed())}</strong>
               <div className="buy-actions">
                 <button className="primary" type="button" disabled={!ready || busy} onClick={() => void purchase(true)}><span className="desktop-title">COMPRAR</span><span className="mobile-title">Comprar NFT</span></button>
-                <button className="outline desktop-title" type="button" aria-pressed={favorite} onClick={toggleFavorite}>{favorite ? '♥ Favoritado' : '♡ Favoritar'}</button>
+                <button className="outline desktop-title" type="button" aria-pressed={favorite} disabled={favoriteBusy} onClick={toggleFavorite}>{favorite ? '♥ Favoritado' : '♡ Favoritar'}</button>
                 <button className="round add-icon" type="button" aria-label="Adicionar ao carrinho" disabled={!ready || busy} onClick={() => void purchase(false)}><Icon name="cart" /></button>
               </div>
             </>}
@@ -282,7 +297,6 @@ function DetailContent({ nft }: { nft: Nft }) {
           <p>A propriedade inclui a arte em alta resolução e acesso a lançamentos exclusivos para colecionadores.</p>
           <p><strong>Rede:</strong><br />Ethereum</p><p><strong>Direitos autorais:</strong><br />5% nas vendas secundárias.</p></div>}
     </section>
-    {zoom && <Modal label="Imagem ampliada" close={() => setZoom(false)} className="zoom-modal"><Artwork nft={nft} className={'view-' + photo} /></Modal>}
   </article>
 }
 

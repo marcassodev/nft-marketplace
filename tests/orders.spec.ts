@@ -1,7 +1,44 @@
 import { expect, test } from '@playwright/test'
 import type { Page } from '@playwright/test'
 
-async function openCheckout(page: Page, width: number, scenario: string) {
+test('mobile checkout validates fields, retries a refused wallet and requires reconnection', async ({ page, viewport }) => {
+  test.skip((viewport?.width ?? 0) > 700, 'Mobile checkout regression')
+  await openCheckout(page, '', false)
+  await page.goto('/checkout?walletScenario=declined')
+  await page.getByLabel('Nome de exibição').fill(' ')
+  await page.getByLabel('E-mail').fill('email-invalido')
+  await page.getByLabel('Endereço da carteira').fill('0x123')
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  await expect(page.getByLabel('Nome de exibição')).toBeFocused()
+  await expect(page.getByLabel('Nome de exibição')).toHaveAttribute('aria-invalid', 'true')
+  await expect(page.getByLabel('E-mail')).toHaveAccessibleDescription('Informe um e-mail válido.')
+  await expect(page.getByLabel('Endereço da carteira')).toHaveAccessibleDescription('Informe um endereço 0x com 40 dígitos hexadecimais.')
+  await page.getByLabel('E-mail').fill('pedidos@example.test')
+  await fillCheckout(page)
+  const connect = page.getByRole('button', { name: 'Conectar carteira' })
+  await connect.click()
+  await expect(page.getByText('Conexão com a carteira recusada.')).toBeVisible()
+  await connect.click()
+  await expect(page.getByText('Carteira conectada.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Desconectar carteira' }).click()
+  await expect(page.getByText('Carteira desconectada.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  await expect(page.getByText('Conecte a carteira antes de confirmar a compra.')).toBeVisible()
+  await connect.click()
+  await expect(page.getByText('Carteira conectada.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Confirmar compra' }).click()
+  await expect(page).toHaveURL(/confirmacao/)
+})
+
+async function fillCheckout(page: Page) {
+  await page.getByLabel('Nome de exibição').fill('Pedidos')
+  await page.getByLabel('Nome de usuário').fill('pedidos')
+  await page.getByRole('combobox', { name: 'Rede', exact: true }).selectOption('Ethereum')
+  await page.getByLabel('Nome do perfil').fill('Pedidos')
+  await page.getByLabel('Endereço da carteira').fill('0x' + '1'.repeat(40))
+}
+
+async function openCheckout(page: Page, scenario: string, connect = true) {
   await page.goto('/nfts/orbit-1')
   await page.getByRole('button', { name: /^Comprar( NFT)?$/i }).click()
   await page.getByRole('link', { name: 'Crie uma conta', exact: true }).click()
@@ -13,24 +50,31 @@ async function openCheckout(page: Page, width: number, scenario: string) {
   await page.getByRole('link', { name: 'Conectar e finalizar' }).click()
   await expect(page).toHaveURL(/checkout/)
   if (scenario) await page.goto('/checkout?orderScenario=' + scenario)
-  if (width > 700) {
-    await page.getByLabel('Nome de exibição').fill('Pedidos')
-    await page.getByLabel('Nome de usuário').fill('pedidos')
-    await page.getByLabel('Rede', { exact: false }).first().selectOption('Ethereum')
-    await page.getByLabel('Nome do perfil').fill('Pedidos')
-    await page.getByLabel('Endereço da carteira').fill('0xA91F123')
-    await page.getByLabel('Tipo de carteira').selectOption('MetaMask')
-  }
+  if (!connect) return ''
+  await fillCheckout(page)
+  const response = page.waitForResponse((result) => result.request().method() === 'POST' && result.url().endsWith('/api/checkout/wallet'))
+  await page.getByRole('button', { name: 'Conectar carteira' }).click()
+  await expect(page.getByText('Carteira conectada.', { exact: true })).toBeVisible()
+  return (await (await response).json()).id as string
 }
 
-test('a lost order response recovers the same order after refresh', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, 'lost-response')
+test('a lost order response recovers the same order after refresh', async ({ page }) => {
+  await openCheckout(page, 'lost-response')
   const submission = page.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith('/api/orders'))
   await page.getByRole('button', { name: 'Confirmar compra' }).click()
   const request = await submission
   const key = request.headers()['idempotency-key']
   expect(key).toBeTruthy()
   await expect(page.getByText('Pagamento pendente.')).toBeVisible()
+  const additionalItem = await page.evaluate(async () => {
+    const response = await fetch('/api/cart/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('kurio.session.token') },
+      body: JSON.stringify({ nftId: 'orbit-2', editionId: 'standard', quantity: 1 }),
+    })
+    return response.status
+  })
+  expect(additionalItem).toBe(200)
   await expect(page.getByText('A resposta da compra não chegou. Consultando a mesma tentativa.')).toBeVisible()
   await page.reload()
   await expect(page).toHaveURL(/confirmacao/)
@@ -59,10 +103,20 @@ test('a lost order response recovers the same order after refresh', async ({ pag
   expect(replay.order).toEqual(result)
   expect(replay.conflict).toBe(409)
   expect(replay.available).toBe(7)
+  const cart = await page.evaluate(async (orderId) => {
+    const response = await fetch('/api/cart/purchases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + sessionStorage.getItem('kurio.session.token') },
+      body: JSON.stringify({ orderId }),
+    })
+    return response.json()
+  }, result.id)
+  expect(cart.items).toHaveLength(1)
+  expect(cart.items[0]).toMatchObject({ nftId: 'orbit-2', quantity: 1 })
 })
 
-test('declined payment preserves the cart and has no receipt', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, 'declined')
+test('declined payment preserves the cart and has no receipt', async ({ page }) => {
+  await openCheckout(page, 'declined')
   const submissions: string[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/api/orders')) submissions.push(request.url())
@@ -81,8 +135,8 @@ test('declined payment preserves the cart and has no receipt', async ({ page, vi
   await expect(page.getByText('Nenhuma compra para exibir.')).toBeVisible()
 })
 
-test('an expired session returns to the same pending order after login', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, 'lost-response')
+test('an expired session returns to the same pending order after login', async ({ page }) => {
+  await openCheckout(page, 'lost-response')
   const orders: string[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/api/orders')) orders.push(request.headers()['idempotency-key'])
@@ -122,11 +176,11 @@ test('an expired session returns to the same pending order after login', async (
   expect(otherAccountStatus).toBe(404)
 })
 
-test('an inventory change requires a fresh confirmation', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, '')
+test('an inventory change requires a fresh confirmation', async ({ page }) => {
+  const walletConnectionId = await openCheckout(page, '')
   const confirm = page.getByRole('button', { name: 'Confirmar compra' })
   await expect(confirm).toBeEnabled()
-  const status = await page.evaluate(async () => {
+  const status = await page.evaluate(async (walletConnectionId) => {
     await fetch('/api/mock/realtime/pause', { method: 'POST' })
     const headers = { 'Content-Type': 'application/json' }
     const quote = await fetch('/api/quotes', {
@@ -136,10 +190,11 @@ test('an inventory change requires a fresh confirmation', async ({ page, viewpor
     const response = await fetch('/api/orders', {
       method: 'POST', headers: { ...headers, 'Idempotency-Key': crypto.randomUUID(),
         Authorization: 'Bearer ' + sessionStorage.getItem('kurio.session.token') },
-      body: JSON.stringify({ reviewedQuote: quote, provider: 'MetaMask' }),
+      body: JSON.stringify({ reviewedQuote: quote, provider: 'Coinbase Wallet', walletConnectionId,
+        collector: { display: 'Pedidos', alias: 'pedidos', profile: 'Pedidos', email: 'pedidos@example.test', notes: '' } }),
     })
     return response.status
-  })
+  }, walletConnectionId)
   expect(status).toBe(201)
   await confirm.click()
   await expect(page.getByRole('alert')).toHaveText('A cotação mudou. Revise os valores antes de confirmar novamente.')
@@ -149,8 +204,8 @@ test('an inventory change requires a fresh confirmation', async ({ page, viewpor
   await expect(page).toHaveURL(/confirmacao/)
 })
 
-test('a pending order reconciles over REST when Socket.IO reconnects', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, 'lost-response')
+test('a pending order reconciles over REST when Socket.IO reconnects', async ({ page }) => {
+  await openCheckout(page, 'lost-response')
   const attempts: string[] = []
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/api/orders')) attempts.push(request.headers()['idempotency-key'])
@@ -172,8 +227,8 @@ test('a pending order reconciles over REST when Socket.IO reconnects', async ({ 
   await expect(page.getByText('kurio-demo-' + attempts[0], { exact: true }).first()).toBeVisible()
 })
 
-test('live catalog changes update checkout totals and block a sold-out edition', async ({ page, viewport }) => {
-  await openCheckout(page, viewport?.width ?? 0, '')
+test('live catalog changes update checkout totals and block a sold-out edition', async ({ page }) => {
+  await openCheckout(page, '')
   const button = page.getByRole('button', { name: 'Confirmar compra' })
   await expect(button).toBeEnabled()
   for (const available of [4, 0]) {

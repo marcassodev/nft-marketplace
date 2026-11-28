@@ -5,12 +5,8 @@ import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authenticateSession, endSession, sessionQuery, sessionQueryKey, sessionTokens } from './session'
 import type { Credentials, SessionUser } from './session'
-
-function favoritesFor(email?: string): string[] {
-  if (!email) return []
-  try { return JSON.parse(localStorage.getItem('kurio.demo.favorites.' + email) || '[]') as string[] }
-  catch { return [] }
-}
+import { changeFavorite, favoritesKey, favoritesQuery } from './favorites-api'
+import type { FavoritesResponse } from './favorites-api'
 
 interface PreviewContext {
   user: SessionUser | null
@@ -21,6 +17,11 @@ interface PreviewContext {
   signOut: () => Promise<string | null>
   favorites: string[]
   toggleFavorite: (id: string) => void
+  favoritesPending: boolean
+  favoriteSaving: boolean
+  favoritesError: boolean
+  favoriteFeedback: string
+  retryFavorites: () => void
 }
 
 const Context = createContext<PreviewContext | null>(null)
@@ -32,8 +33,15 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     refetchInterval: ({ state }) => state.data ? 2000 : false,
   })
   const user = session.data ?? null
+  const token = user ? sessionTokens.get() : null
   const previousOwner = useRef(user?.email)
-  const [favoriteEdit, setFavoriteEdit] = useState<{ email: string; ids: string[] }>()
+  const favorites = useQuery(favoritesQuery(user?.email, token))
+  const favoriteMutation = useMutation({
+    mutationFn: ({ id, selected, credential }: { id: string; selected: boolean; credential: string }) =>
+      changeFavorite(id, selected, credential),
+  })
+  const favoriteInFlight = useRef<string | null>(null)
+  const [favoriteFeedback, setFavoriteFeedback] = useState<{ token: string; text: string }>()
   const login = useMutation({ mutationFn: authenticateSession, gcTime: 0 })
   const logout = useMutation({ mutationFn: endSession })
 
@@ -42,7 +50,7 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     previousOwner.current = user?.email
     if (!owner || owner === user?.email) return
     client.removeQueries({ predicate: ({ queryKey }) =>
-      (queryKey[0] === 'order' || queryKey[0] === 'cart-quote') && queryKey[1] === owner })
+      ['order', 'cart-quote', 'cart', 'favorites'].includes(String(queryKey[0])) && queryKey[1] === owner })
   }, [client, user?.email])
 
   useEffect(() => {
@@ -55,7 +63,7 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     await client.cancelQueries({ queryKey: sessionQueryKey })
     if (token) sessionTokens.set(token)
     else sessionTokens.clear()
-    setFavoriteEdit(undefined)
+    setFavoriteFeedback(undefined)
     client.setQueryData(sessionQueryKey, next)
   }
 
@@ -85,18 +93,42 @@ export function PreviewProvider({ children }: { children: ReactNode }) {
     }
   }
 
-  function toggleFavorite(id: string) {
-    if (!user) return
-    const current = favoritesFor(user.email)
-    const ids = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
-    localStorage.setItem('kurio.demo.favorites.' + user.email, JSON.stringify(ids))
-    setFavoriteEdit({ email: user.email, ids })
+  async function toggleFavorite(id: string) {
+    if (!user || !token || !favorites.data || favoriteInFlight.current === token) return
+    favoriteInFlight.current = token
+    setFavoriteFeedback(undefined)
+    const queryKey = favoritesKey(user.email)
+    await client.cancelQueries({ queryKey, exact: true })
+    const previous = client.getQueryData<FavoritesResponse>(queryKey) ?? favorites.data
+    const selected = !previous.ids.includes(id)
+    if (token !== sessionTokens.get()) {
+      if (favoriteInFlight.current === token) favoriteInFlight.current = null
+      return
+    }
+    client.setQueryData<FavoritesResponse>(queryKey, {
+      ids: selected ? [...previous.ids, id] : previous.ids.filter((item) => item !== id),
+    })
+    try {
+      const result = await favoriteMutation.mutateAsync({ id, selected, credential: token })
+      if (token === sessionTokens.get()) client.setQueryData(queryKey, result)
+    } catch {
+      if (token === sessionTokens.get()) {
+        client.setQueryData(queryKey, previous)
+        setFavoriteFeedback({ token, text: 'Não foi possível atualizar os favoritos. Tente novamente.' })
+      }
+    } finally {
+      if (favoriteInFlight.current === token) favoriteInFlight.current = null
+      if (token === sessionTokens.get()) void client.invalidateQueries({ queryKey, exact: true })
+    }
   }
 
-  const favorites = favoriteEdit && favoriteEdit.email === user?.email ? favoriteEdit.ids : favoritesFor(user?.email)
-
   return <Context.Provider value={{
-    user, authenticate, signOut, favorites, toggleFavorite,
+    user, authenticate, signOut, favorites: favorites.data?.ids ?? [], toggleFavorite,
+    favoritesPending: Boolean(user && favorites.isPending),
+    favoriteSaving: favoriteMutation.isPending && favoriteMutation.variables?.credential === token,
+    favoritesError: favorites.isError,
+    favoriteFeedback: favoriteFeedback?.token === token ? favoriteFeedback?.text ?? '' : '',
+    retryFavorites: () => void favorites.refetch(),
     sessionLoading: session.isPending && Boolean(sessionTokens.get()),
     sessionError: session.isError && session.data === undefined,
     retrySession: () => void session.refetch(),

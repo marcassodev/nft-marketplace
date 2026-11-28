@@ -4,5 +4,8 @@ import { quoteHandlers } from './quotes'
 import { orderHandlers } from './orders'
 import { sessionHandlers } from './session'
 import { realtimeHandlers } from './realtime'
+import { walletHandlers } from './wallet'
+import { cartHandlers } from './cart'
+import { favoriteHandlers } from './favorites'
 
-export const worker = setupWorker(...handlers, ...quoteHandlers, ...orderHandlers, ...sessionHandlers, ...realtimeHandlers)
+export const worker = setupWorker(...handlers, ...quoteHandlers, ...orderHandlers, ...sessionHandlers, ...realtimeHandlers, ...walletHandlers, ...cartHandlers, ...favoriteHandlers)

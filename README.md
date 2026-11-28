@@ -56,16 +56,38 @@ As artes em `public/kurio` foram geradas para o protótipo.
 
 `POST /api/quotes` recebe os identificadores de NFTs, as edições, as quantidades e um cupom opcional. O mock usa os preços e o estoque do catálogo para calcular subtotal, desconto, taxa de rede e total. A API de pedidos recalcula a cotação antes de aceitar a compra.
 
+## APIs de carrinho e favoritos
+
+| Método e rota | Contrato |
+| --- | --- |
+| `GET /api/cart` | Retorna `{ items, version }` para o visitante ou a conta autenticada. |
+| `POST /api/cart/merge` | Mescla o carrinho do visitante na conta autenticada e retorna o carrinho resultante. Uma nova chamada após a mescla preserva as quantidades. |
+| `POST /api/cart/items` | Soma a quantidade enviada em `{ nftId, editionId, quantity }`. |
+| `PATCH /api/cart/items/:nftId/:editionId` | Atualiza a linha existente com `{ quantity }`. |
+| `DELETE /api/cart/items/:nftId/:editionId` | Remove a linha, inclusive quando ela já está ausente. |
+| `POST /api/cart/purchases` | Recebe `{ orderId }` e baixa uma única vez as quantidades do pedido confirmado da conta autenticada. |
+| `GET /api/favorites` | Retorna `{ ids }` da conta autenticada. |
+| `PUT /api/favorites/:id`, `DELETE /api/favorites/:id` | Inclui ou remove o NFT e devolve a lista atualizada. |
+
+O carrinho retorna 400 para quantidade inválida, 404 para linha inexistente em uma atualização e 409 para conflito de estoque. Chamadas protegidas exigem o token. No ambiente com mocks, use `POST /api/mock/cart/fail-merge` para bloquear a próxima mescla até limpar o cenário com `DELETE` na mesma rota. Use `POST /api/mock/favorites/fail-next` para causar uma falha 503 na próxima alteração de favorito e observar o rollback.
+
 ## API de pedidos
 
 | Rota | Contrato |
 | --- | --- |
-| `POST /api/orders` | Recebe `{ reviewedQuote, provider }` e o cabeçalho `Idempotency-Key`. Responde com o pedido (201 na criação, 200 no reenvio). A mesma chave com conteúdo diferente, uma cotação alterada ou falta de estoque retornam 409. |
+| `POST /api/orders` | Recebe `{ reviewedQuote, provider, collector, walletConnectionId }` e o cabeçalho `Idempotency-Key`. Responde com o pedido (201 na criação, 200 no reenvio). A mesma chave com conteúdo diferente, uma cotação alterada, falta de estoque ou carteira desconectada retornam 409. Dados do colecionador inválidos retornam 400. |
 | `GET /api/orders/:key` | Consulta a tentativa na conta ativa. Retorna o estado `pending`, `confirmed` ou `declined` e o snapshot. Uma chave ausente ou de outra conta retorna 404. |
 
 As duas rotas retornam 401 quando não há sessão de demonstração. Pedidos pendentes reservam estoque. A recusa libera a reserva e a confirmação mantém as unidades baixadas. O navegador guarda a referência da tentativa para retomar a consulta após recarregar a página. O carrinho aplica a baixa das quantidades compradas uma vez por pedido.
 
 Com itens no carrinho e uma conta autenticada, abra `/checkout?orderScenario=declined` para simular uma recusa ou `/checkout?orderScenario=lost-response` para simular um timeout após a criação. No segundo cenário, recarregue a página enquanto o pagamento está pendente para recuperar o mesmo pedido. Ao testar um cupom, preserve o parâmetro `coupon` na URL. O acompanhamento recebe sinais pelo Socket.IO e consulta o estado do pedido na API.
+
+### Conexão simulada de carteira
+
+No checkout, revise os dados do colecionador e selecione a rede (Ethereum ou Polygon), o provedor e um endereço fictício com `0x` seguido de 40 dígitos hexadecimais. Você pode selecionar uma carteira salva para preencher esses dados. Use **Conectar carteira** antes de confirmar. Em `/checkout?walletScenario=declined`, a primeira conexão da sessão é recusada e a próxima pode ser concluída. **Desconectar carteira** revoga a conexão e bloqueia novos pedidos até conectar novamente.
+
+- `POST /api/checkout/wallet` recebe `{ provider, network, address }` e retorna 201 com os dados da conexão e seu `id`. Retorna 400 para seleção inválida, 401 para sessão inválida e 409 para recusa simulada.
+- `DELETE /api/checkout/wallet/:id` revoga a conexão da sessão e retorna 204. Reenviar a solicitação de um pedido já criado recupera esse pedido pela chave de idempotência, inclusive após reconectar a sessão.
 
 ## Cenários de tempo real
 

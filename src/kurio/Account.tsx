@@ -231,11 +231,13 @@ function Wallets() {
 }
 
 function Favorites() {
-  const { favorites } = usePreview()
+  const { favorites, favoritesPending, favoritesError, retryFavorites } = usePreview()
   const results = useQueries({ queries: favorites.map(nftQuery) })
   return <section className="profile-content">
     <h1>Lista de interesse</h1>
-    {favorites.length === 0 ? <p className="muted">Você ainda não tem NFTs favoritos.</p> :
+    {favoritesPending ? <p role="status">Carregando favoritos…</p> :
+      favoritesError ? <div role="alert"><p>Não foi possível carregar os favoritos.</p><button type="button" onClick={retryFavorites}>Tentar novamente</button></div> :
+      favorites.length === 0 ? <p className="muted">Você ainda não tem NFTs favoritos.</p> :
       <div className="nft-grid">{results.flatMap(({ data }) => data ? [<NftCard key={data.id} nft={data} />] : [])}</div>}
   </section>
 }

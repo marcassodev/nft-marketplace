@@ -16,7 +16,7 @@ const demoAccounts: DemoAccount[] = [
 ]
 const getAccount = (email: string): DemoAccount | null =>
   JSON.parse(localStorage.getItem(accountKey(email)) || 'null') ?? demoAccounts.find((account) => account.email === email) ?? null
-const getToken = (request: Request) => /^Bearer ([a-z0-9-]+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1]
+export const getToken = (request: Request) => /^Bearer ([a-z0-9-]+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1]
 
 async function passwordVerifier(password: string, salt: number[]) {
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits'])

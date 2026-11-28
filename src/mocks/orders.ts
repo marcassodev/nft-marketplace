@@ -8,6 +8,8 @@ import type { StoredOrder } from './order-store'
 import { getSessionUser } from './session'
 import { publish } from './stream-bus'
 import { updateCatalogRevision } from './catalog-overrides'
+import { validateCollector, walletProviders } from '../kurio/checkout-contract'
+import { getWalletConnection } from './wallet'
 
 const error = (code: string, status: number) => HttpResponse.json({ code }, { status })
 const settlementTimers = new Set<string>()
@@ -52,11 +54,11 @@ export const orderHandlers = [
     if (!owner) return error('SESSION_REQUIRED', 401)
     const key = request.headers.get('Idempotency-Key')
     if (!key || !/^[a-z0-9-]{1,100}$/i.test(key) || typeof body?.provider !== 'string' ||
-        !['WalletConnect', 'MetaMask', 'Coinbase Wallet'].includes(body.provider) || !body.reviewedQuote) {
+        !walletProviders.includes(body.provider) || !body.reviewedQuote) {
       return error('INVALID_ORDER', 400)
     }
     const { reviewedQuote, provider } = body
-    const fingerprint = JSON.stringify({ reviewedQuote, provider })
+    const fingerprint = JSON.stringify(body)
     const storageKey = orderKey(owner, key)
     const scenario = request.headers.get('X-Kurio-Order-Scenario')
     const result = await navigator.locks.request('kurio.mock.orders', () => {
@@ -66,6 +68,12 @@ export const orderHandlers = [
         scheduleSettlement(owner, key, stored)
         return stored.fingerprint === fingerprint ? { order: currentOrder(stored) } : { code: 'IDEMPOTENCY_CONFLICT', status: 409 }
       }
+      if (!getSessionUser(request)) return { code: 'SESSION_REQUIRED', status: 401 }
+      if (Object.keys(validateCollector(body.collector)).length) return { code: 'INVALID_COLLECTOR', status: 400 }
+      const wallet = getWalletConnection(request)
+      if (!wallet || wallet.id !== body.walletConnectionId || wallet.provider !== provider) {
+        return { code: 'WALLET_NOT_CONNECTED', status: 409 }
+      }
       const fresh = buildQuote({ items: reviewedQuote.items, coupon: reviewedQuote.coupon ?? undefined })
       if (!('quote' in fresh)) return fresh
       if (!fresh.quote.items.length) return { code: 'INVALID_ORDER', status: 400 }
@@ -74,6 +82,7 @@ export const orderHandlers = [
         id: 'kurio-demo-' + key,
         status: 'pending',
         provider,
+        wallet,
         quote: fresh.quote,
         date: new Date().toISOString(),
         items: fresh.quote.items.map((line) => {
