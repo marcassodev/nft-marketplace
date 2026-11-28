@@ -1,4 +1,4 @@
-import { useState } from 'react'
+﻿import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import Decimal from 'decimal.js'
@@ -7,18 +7,18 @@ import { itemKey } from './storage'
 import type { CartItem } from './storage'
 import { Artwork, Icon, Stepper } from '../kurio/art'
 import { eth } from '../kurio/format'
-import { getTotals } from './totals'
+import type { CartQuote } from './quote-contract'
+import { useCartQuote } from './useCartQuote'
 import { NftCard } from '../kurio/Catalog'
 import { catalogQuery } from '../catalog/queries'
 import { parseCatalogSearch } from '../catalog/contracts'
 
-export function Summary({ items, discounted = false }: { items: CartItem[]; discounted?: boolean }) {
-  const { subtotal, reduction, fee, total } = getTotals(items, discounted)
-  return <dl className="summary-totals">
-    <div><dt>Subtotal</dt><dd>{eth(subtotal.toFixed())}</dd></div>
-    <div><dt>Desconto do lançamento</dt><dd>(−) {reduction.toFixed(2)}</dd></div>
-    <div><dt>Taxa de rede</dt><dd>{eth(fee.toFixed())}{items.length > 0 && <small>Taxa estimada</small>}</dd></div>
-    <div className="grand-total"><dt>Total</dt><dd className="price">{eth(total.toFixed())}</dd></div>
+export function Summary({ quote }: { quote: CartQuote }) {
+  return <dl className="summary-totals" aria-live="polite">
+    <div><dt>Subtotal</dt><dd>{eth(quote.subtotal)}</dd></div>
+    <div><dt>Desconto do lançamento</dt><dd>{eth(quote.discount)}</dd></div>
+    <div><dt>Taxa de rede</dt><dd>{eth(quote.networkFee)}<small>Taxa estimada</small></dd></div>
+    <div className="grand-total"><dt>Total</dt><dd className="price">{eth(quote.total)}</dd></div>
   </dl>
 }
 
@@ -35,7 +35,9 @@ export function CartPage() {
   const { items, remove, setQuantity, error, ready, retry } = useCart()
   const [feedback, setFeedback] = useState('')
   const [code, setCode] = useState('')
-  const [discount, setDiscount] = useState(false)
+  const [coupon, setCoupon] = useState('')
+  const { current: quotation, couponError } = useCartQuote(items, coupon)
+  const quote = quotation.isError ? undefined : quotation.data
   const [busy, setBusy] = useState(false)
   const suggested = useQuery(catalogQuery(parseCatalogSearch({})))
 
@@ -49,13 +51,16 @@ export function CartPage() {
       <div className="cart-layout">
         <div>
           <div className="cart-line cart-head"><span>NFTs</span><span>Preço</span><span>Edições</span><span>Total</span><span /></div>
-          <ul>{items.map((item) => <li className="cart-line" key={itemKey(item)}>
+          <ul>{items.map((item, index) => {
+            const quotedLine = quote?.items[index]
+            const price = quotedLine?.unitPrice ?? item.price
+            return <li className="cart-line" key={itemKey(item)}>
             <div className="cart-product">
               <Link to="/nfts/$id" params={{ id: item.nftId }}><Artwork nft={{ id: item.nftId, name: item.name }} /></Link>
               <div><Link to="/nfts/$id" params={{ id: item.nftId }}><strong>{item.name}</strong></Link><p className="muted">Edição: {item.edition}</p></div>
             </div>
-            <strong className="cart-unit muted">{eth(item.price)}</strong>
-            <Stepper value={item.quantity} label={'quantidade de ' + item.name} max={busy ? item.quantity : undefined} onChange={async (quantity) => {
+            <strong className="cart-unit muted">{eth(price)}</strong>
+            <Stepper value={item.quantity} label={'quantidade de ' + item.name} max={busy ? item.quantity : quotedLine?.available} onChange={async (quantity) => {
               if (busy) return
               setBusy(true)
               setFeedback(await setQuantity(item, quantity) ?? '')
@@ -63,21 +68,25 @@ export function CartPage() {
             }} />
             <strong className="price cart-total">{eth(new Decimal(item.price).times(item.quantity).toFixed())}</strong>
             <button type="button" className="plain accent cart-remove" aria-label={'Remover ' + item.name + ' ' + item.edition} onClick={() => remove(itemKey(item))}><Icon name="trash" /></button>
-          </li>)}</ul>
+          </li>})}</ul>
         </div>
         <aside className="cart-summary">
           <h2>Resumo da carteira</h2>
           <form className="coupon" onSubmit={(event) => {
             event.preventDefault()
-            const valid = code.trim().toUpperCase() === 'KURIO10'
-            setDiscount(valid)
-            setFeedback(valid ? 'Código promocional aplicado.' : 'Código promocional inválido.')
+            const next = code.trim().toUpperCase()
+            if (next && next === coupon) void quotation.refetch()
+            else setCoupon(next)
           }}>
             <label htmlFor="coupon">Código promocional</label>
             <div><input id="coupon" placeholder="Digite o código promocional..." value={code} onChange={(event) => setCode(event.target.value)} /><button className="primary">Aplicar</button></div>
           </form>
-          <Summary items={items} discounted={discount} />
-          <Link className="primary full" to="/checkout" search={{ discount }}>Conectar e finalizar</Link>
+          {coupon && <button type="button" className="plain accent" onClick={() => { setCoupon(''); setCode('') }}>Remover cupom</button>}
+          {couponError && <p role="alert">{couponError}</p>}
+          {quotation.isPending && <div role="status"><span className="sr-only">Calculando cotação…</span><div className="skeleton h-24" aria-hidden="true" /></div>}
+          {quotation.isError && <div role="alert"><p>Não foi possível cotar o carrinho.</p><button onClick={() => void quotation.refetch()}>Tentar novamente</button></div>}
+          {quote && <Summary quote={quote} />}
+          {quote && !quotation.isFetching && <Link className="primary full" to="/checkout" search={{ coupon: quote.coupon ?? undefined }}>Conectar e finalizar</Link>}
           <Link className="accent continue full" to="/" search={parseCatalogSearch({})}>Continuar explorando</Link>
         </aside>
       </div>}

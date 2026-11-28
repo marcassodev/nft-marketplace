@@ -31,8 +31,8 @@ function requireAccount({ location }: { location: { href: string } }) {
 }
 const checkoutRoute = createRoute({
   getParentRoute: () => rootRoute, path: '/checkout', beforeLoad: requireAccount,
-  validateSearch: (raw: Record<string, unknown>) => ({ discount: raw.discount === true }),
-  component: () => <Checkout discount={checkoutRoute.useSearch().discount} />,
+  validateSearch: (raw: Record<string, unknown>) => ({ coupon: typeof raw.coupon === 'string' ? raw.coupon : undefined }),
+  component: () => <Checkout coupon={checkoutRoute.useSearch().coupon} />,
 })
 const confirmationRoute = createRoute({ getParentRoute: () => rootRoute, path: '/confirmacao', beforeLoad: requireAccount, component: Confirmation })
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: '/login', validateSearch: authSearch, component: () => <Auth key="login" register={false} next={loginRoute.useSearch().next} /> })

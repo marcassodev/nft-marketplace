@@ -1,4 +1,4 @@
-import Decimal from 'decimal.js'
+﻿import Decimal from 'decimal.js'
 import { delay, http, HttpResponse } from 'msw'
 import { collections, parseCatalogSearch } from '../catalog/contracts'
 import type { CatalogResponse, Nft } from '../catalog/contracts'
@@ -9,7 +9,7 @@ const names = [
   ['Sage Nomad', '009', '1.69'], ['Golden Signal', '160', '0.39'],
 ]
 
-const fixtures: Nft[] = Array.from({ length: 45 }, (_, index) => {
+export const fixtures: Nft[] = Array.from({ length: 45 }, (_, index) => {
   const [name, token, price] = names[index % names.length]
   const serial = index < names.length ? token : String(600 + index)
   const value = new Decimal(price)

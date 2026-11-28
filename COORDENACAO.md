@@ -40,3 +40,9 @@ Seguir o modelo REST simulado com MSW. Manter as contas de demonstração e o es
 ## Worktree do protótipo
 
 O frontend completo está na branch `feature/kurio-frontend`, em uma worktree própria. O módulo `src/kurio/preview.tsx` é um adaptador de demonstração com a mesma finalidade visual da sessão. Quando a entrega da sessão estiver disponível, conecte o provider e a API aos formulários de `src/kurio/Account.tsx` e passe o identificador estável do usuário para o `CartProvider`. O checkout continua simulado nesta entrega.
+
+## Integração com feature/kurio-frontend
+
+A worktree de frontend está em C:\Users\T-GAMER\.codex\worktrees\2c8b\nft-marketplace. A sessão principal mantém os contratos e mocks. O frontend pode importar `cartQuoteQuery(request, owner)` de `src/cart/quote-query.ts` após a integração das branches.
+
+`POST /api/quotes` recebe `{ items: [{ nftId, editionId, quantity }], coupon?: string }`. Retorna preços atuais, disponibilidade, subtotal, desconto, taxa de rede e total em strings decimais de ETH. Use `KURIO10` para desconto, `EXPIRED` para cupom expirado. A resposta usa 400 para entrada inválida, 409 para conflito de estoque e 422 para cupom inválido ou expirado.
