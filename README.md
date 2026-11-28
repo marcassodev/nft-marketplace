@@ -157,3 +157,5 @@ A Vercel executa `npm run build:demo` e publica `dist/`. O modo `demo` ativa o M
 Para validar localmente um build equivalente, rode `npm ci`, `npm run build:demo` e `npm run preview`. O arquivo `.npmrc` mantém a instalação reproduzível com o binding Socket.IO, cujo peer declarado é MSW 2. Os testes E2E exercitam o binding com o MSW 3 fixado no lockfile.
 
 Use `npm run test:visual` para regressão visual. Após `npm ci --prefix audit`, rode `npm run audit:lighthouse -- mobile` e `npm run audit:lighthouse -- desktop`. Veja [audit/README.md](audit/README.md) para detalhes dos relatórios.
+
+Resultados da entrega e relatórios HTML/JSON em [audit/RESULTADOS.md](audit/RESULTADOS.md).
