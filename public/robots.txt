@@ -1,0 +1,6 @@
+User-agent: *
+Disallow: /checkout
+Disallow: /confirmacao
+Disallow: /perfil
+Disallow: /carteiras
+Disallow: /favoritos

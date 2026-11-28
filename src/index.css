@@ -78,8 +78,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 .hero-art img, .artwork { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
 .hero-art > img { border-radius: 23px; }
 .hero-art > .hero-mini { display: none; }
-.hero-dots { position: absolute; left: 50%; bottom: 9.5%; display: flex; gap: 8px; }
-.hero-dots button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: var(--button); opacity: .45; }
+.hero-dots { position: absolute; left: 50%; bottom: calc(9.5% - 8px); display: flex; }
+.hero-dots button { position: relative; display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; opacity: .45; }
+.hero-dots button::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--button); }
 .hero-dots button[aria-pressed=true] { opacity: 1; }
 .market { display: grid; grid-template-columns: minmax(195px, 25.8%) minmax(0, 1fr); gap: 48px; align-items: start; scroll-margin-top: 26px; }
 .collection-filter { background: var(--panel); padding: 18px 20px; }
@@ -114,7 +115,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .empty { padding-block: 40px; }
 .empty p { margin-bottom: 14px; }
 .skeleton { aspect-ratio: 1; border-radius: 15px; background: linear-gradient(100deg, var(--panel) 25%, var(--raised) 50%, var(--panel) 75%); background-size: 200% 100%; }
-.detail-skeleton { grid-template-columns: 1fr 1fr; }
+.detail-loading > .skeleton { aspect-ratio: auto; min-height: 26rem; }
 @media (prefers-reduced-motion: no-preference) {
   .skeleton { animation: shimmer 1.5s linear infinite; }
   @keyframes shimmer { to { background-position: -200% 0; } }
@@ -293,8 +294,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   .hero-action:hover { background: transparent; }
   .hero-art > img { border-radius: 15px; }
   .hero-art .hero-mini { display: block; width: 42%; position: absolute; bottom: -7px; left: 9%; }
-  .hero-dots { bottom: 7px; left: 45%; gap: 6px; }
-  .hero-dots button { width: 7px; height: 7px; }
+  .hero-dots { bottom: 0; left: 50%; transform: translateX(-50%); gap: 0; }
+  .hero-dots button::before { width: 7px; height: 7px; }
   .market { display: block; }
   .collection-filter { display: none; margin-bottom: 16px; border-radius: 12px; }
   .collection-filter.filters-open { display: block; }
@@ -320,6 +321,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   .gallery { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
   .thumbs { order: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
   .thumbs button { min-height: 44px; }
+  .gallery-main, .thumbs { width: 100%; min-width: 0; }
   .gallery-main { padding: 0; border-radius: 22px; }
   .gallery-main img { border-radius: inherit; }
   .gallery-main button { width: 44px; height: 44px; }

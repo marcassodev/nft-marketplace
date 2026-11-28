@@ -175,6 +175,7 @@ function CatalogContent({ search, update }: {
             </NativeSelect>
           </label>
         </div>
+        <h2 className="sr-only">NFTs disponíveis</h2>
         <label className="search desktop-search"><Icon name="search" /><input type="search" aria-label="Buscar NFTs" placeholder="Buscar NFTs" maxLength={100} value={search.q} onChange={(event) => update({ q: event.target.value }, true)} /></label>
         {catalog.isPending && <Skeleton />}
         {catalog.isError && <p role="alert">Não foi possível carregar o catálogo. <button onClick={() => void catalog.refetch()}>Tentar novamente</button></p>}
@@ -192,17 +193,28 @@ function CatalogContent({ search, update }: {
   </>
 }
 
-function Skeleton({ detail = false }: { detail?: boolean }) {
-  return <div role="status" className={'nft-grid skeleton-grid ' + (detail ? 'detail-skeleton' : '')}>
+function Skeleton() {
+  return <div role="status" className="nft-grid skeleton-grid">
     <span className="sr-only">Carregando NFTs…</span>
-    {Array.from({ length: detail ? 2 : 6 }, (_, i) => <div key={i} className="skeleton" aria-hidden="true" />)}
+    {Array.from({ length: 6 }, (_, i) => <div key={i} className="skeleton" aria-hidden="true" />)}
   </div>
 }
 
 function Detail() {
   const { id } = detailRoute.useParams()
   const nft = useQuery(nftQuery(id))
-  if (nft.isPending) return <Skeleton detail />
+  if (nft.isPending) return <article className="detail-page" role="status">
+    <span className="sr-only">Carregando NFT…</span>
+    <p className="breadcrumb" aria-hidden="true">Início / Mercado</p>
+    <div className="detail-layout" aria-hidden="true">
+      <div className="detail-mobile-actions"><div className="round skeleton" /><div className="round skeleton" /></div>
+      <div className="gallery">
+        <div className="thumbs">{[0, 1, 2, 3].map((index) => <div className="skeleton" key={index} />)}</div>
+        <div className="gallery-main"><div className="skeleton" /></div>
+      </div>
+      <div className="detail-copy detail-loading"><div className="skeleton" /></div>
+    </div>
+  </article>
   if (nft.isError) return axios.isAxiosError(nft.error) && nft.error.response?.status === 404 ?
     <div className="empty" role="alert">NFT não encontrado. <Link to="/" search={parseCatalogSearch({})}>Voltar ao mercado</Link></div> :
     <p role="alert">Não foi possível carregar o NFT. <button onClick={() => void nft.refetch()}>Tentar novamente</button></p>
