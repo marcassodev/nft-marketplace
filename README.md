@@ -1,6 +1,6 @@
 ﻿# NFT Marketplace
 
-A aplicação está em desenvolvimento. O catálogo e o detalhe consultam uma API REST simulada no navegador com MSW.
+O catálogo e o detalhe consultam uma API REST simulada no navegador com MSW.
 
 ## Desenvolvimento
 
